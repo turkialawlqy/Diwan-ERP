@@ -13,7 +13,7 @@ import MaintenanceStatus from '@/Components/Equipment/MaintenanceStatus.vue';
 import { money, qty, date, today } from '@/utils/format';
 const { t } = useI18n();
 
-const props = defineProps({ order: Object, selected: Array, schedules: Array, warehouses: Array, stock: Object });
+const props = defineProps({ order: Object, selected: Array, schedules: Array, warehouses: Array, costCenters: Array, expenseAccounts: Array, stock: Object });
 const o = computed(() => props.order);
 const e = computed(() => props.order.equipment);
 const isOpen = computed(() => o.value.status === 'open');
@@ -22,8 +22,9 @@ const usesKm = computed(() => ['km', 'both'].includes(e.value.meter_type));
 
 // --- storekeeper issue
 const stockOf = ref({ ...props.stock });
-const issueForm = useForm({ warehouse_id: props.order.warehouse_id || props.warehouses[0]?.id || '', date: today(), lines: [] });
+const issueForm = useForm({ warehouse_id: props.order.warehouse_id || props.warehouses[0]?.id || '', date: today(), cost_center_id: props.order.equipment?.cost_center_id || '', account_id: '', lines: [] });
 const products = ref({});
+const warehouseChanged = () => { issueForm.lines = issueForm.lines.filter((l) => !l.product_id || onHand(l.product_id) > 0); };
 const addLine = (line = {}) => issueForm.lines.push({ product_id: null, quantity: 1, schedule_id: null, ...line });
 const fromSchedules = () => {
     props.schedules.filter((s) => s.product_id && checked.value.includes(s.id) && !issueForm.lines.some((l) => l.schedule_id === s.id))
@@ -75,7 +76,7 @@ const remove = () => confirm(t('eq2_equipment_maintenance_show.delete_the_mainte
                             <td class="py-1.5 font-bold">{{ i.product?.name_ar }}</td>
                             <td class="py-1.5 font-mono">{{ qty(i.quantity) }}</td>
                             <td class="py-1.5 font-mono">{{ money(i.amount) }}</td>
-                            <td class="py-1.5 text-slate-500">{{ i.warehouse?.name_ar }} · {{ i.issuer?.name }}</td>
+                            <td class="py-1.5 text-slate-500">{{ i.warehouse?.name_ar }} · {{ i.issuer?.name }}<div v-if="i.cost_center || i.account" class="text-[10px] text-slate-400">{{ i.cost_center?.code }} {{ i.cost_center?.name_ar }} <span v-if="i.account">· {{ i.account.code }} {{ i.account.name_ar }}</span></div></td>
                         </tr>
                         <tr v-if="!o.items.length"><td colspan="4" class="py-4 text-center text-slate-400">{{ $t('eq2_equipment_maintenance_show.no_items_issued_yet') }}</td></tr>
                     </tbody>
@@ -84,11 +85,13 @@ const remove = () => confirm(t('eq2_equipment_maintenance_show.delete_the_mainte
                 <div v-if="isOpen && $can('equipment.maintenance.issue')" class="border-t border-dashed border-slate-200 pt-3 space-y-2">
                     <div class="flex flex-wrap items-end gap-2">
                         <h4 class="font-black text-slate-700 flex-1">{{ $t('eq2_equipment_maintenance_show.issue_from_the_warehouse') }}</h4>
-                        <Field :label="$t('eq2_equipment_maintenance_show.warehouse')" :error="issueForm.errors.warehouse_id"><SelectCreate v-model="issueForm.warehouse_id" :options="warehouses" entity="warehouse" label="name_ar" :allow-empty="false" /></Field>
+                        <Field :label="$t('eq2_equipment_maintenance_show.warehouse')" :error="issueForm.errors.warehouse_id"><SelectCreate v-model="issueForm.warehouse_id" :options="warehouses" entity="warehouse" label="name_ar" :allow-empty="false" @update:modelValue="$nextTick(warehouseChanged)" /></Field>
+                        <Field :label="$t('eq2_equipment_maintenance_show.cost_center')" :error="issueForm.errors.cost_center_id"><SelectCreate v-model="issueForm.cost_center_id" :options="costCenters" entity="cost_center" :label="(cc) => `${cc.code} - ${cc.name_ar}`" /></Field>
+                        <Field :label="$t('eq2_equipment_maintenance_show.expense_account')" :error="issueForm.errors.account_id"><SelectCreate v-model="issueForm.account_id" :options="expenseAccounts" entity="account" :defaults="{ type: 'expense' }" :label="(acc) => `${acc.code} - ${acc.name_ar}`" :empty-label="$t('eq2_equipment_maintenance_show.default_maintenance_account')" /></Field>
                         <Field :label="$t('eq2_equipment_maintenance_show.payment_date')"><DatePicker v-model="issueForm.date" class="rounded-xl border-slate-200 text-xs" /></Field>
                     </div>
                     <div v-for="(l, i) in issueForm.lines" :key="i" class="grid grid-cols-12 gap-2 items-start">
-                        <div class="col-span-7"><ProductPicker v-model="l.product_id" :initial="products[l.product_id] || null" @select="onPick(i, $event)" /></div>
+                        <div class="col-span-7"><ProductPicker v-model="l.product_id" :warehouse-id="issueForm.warehouse_id" :initial="products[l.product_id] || null" @select="onPick(i, $event)" /></div>
                         <div class="col-span-3"><input v-model.number="l.quantity" type="text" inputmode="decimal" data-num min="0.001" step="0.001" :aria-label="$t('eq2_equipment_maintenance_show.line_quantity_n', { n0: i + 1 })" :class="['w-full rounded-xl text-xs font-mono', issueForm.errors[`lines.${i}.quantity`] ? 'border-rose-400' : 'border-slate-200']" />
                             <div v-if="l.product_id" :class="['text-[10px] mt-0.5', onHand(l.product_id) < Number(l.quantity) ? 'text-rose-600 font-bold' : 'text-slate-400']">{{ $t('eq2_equipment_maintenance_show.available_n', { n0: qty(onHand(l.product_id)) }) }}</div></div>
                         <button type="button" @click="issueForm.lines.splice(i, 1)" class="col-span-2 py-2 text-rose-600 font-bold">{{ $t('eq2_equipment_maintenance_show.delete') }}</button>

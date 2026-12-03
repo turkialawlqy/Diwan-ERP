@@ -10,7 +10,7 @@ class MaintenanceOrderItem extends Model
 {
     use BelongsToCompany;
 
-    protected $fillable = ['company_id', 'maintenance_order_id', 'product_id', 'warehouse_id', 'schedule_id', 'quantity', 'unit_cost', 'amount', 'issued_by'];
+    protected $fillable = ['company_id', 'maintenance_order_id', 'product_id', 'warehouse_id', 'schedule_id', 'cost_center_id', 'account_id', 'quantity', 'unit_cost', 'amount', 'issued_by'];
 
     protected $casts = ['quantity' => 'float', 'unit_cost' => 'float', 'amount' => 'float'];
 
@@ -27,6 +27,16 @@ class MaintenanceOrderItem extends Model
     public function warehouse(): BelongsTo
     {
         return $this->belongsTo(Warehouse::class);
+    }
+
+    public function costCenter(): BelongsTo
+    {
+        return $this->belongsTo(CostCenter::class);
+    }
+
+    public function account(): BelongsTo
+    {
+        return $this->belongsTo(Account::class);
     }
 
     public function issuer(): BelongsTo

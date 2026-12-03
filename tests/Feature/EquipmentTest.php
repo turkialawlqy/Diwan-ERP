@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\Account;
 use App\Models\Company;
 use App\Models\Customer;
+use App\Models\CostCenter;
+use App\Models\JournalEntryLine;
 use App\Models\Equipment;
 use App\Models\EquipmentMaintenanceSchedule;
 use App\Models\EquipmentRental;
@@ -149,6 +151,45 @@ class EquipmentTest extends TestCase
         $this->assertSame(1000.0, $filter->fresh()->last_done_hours);
         $this->assertTrue((bool) $order->fresh()->schedules()->first()->pivot->was_overdue);
         $this->assertSame('available', $this->loader->fresh()->status);
+    }
+
+    public function test_issue_is_charged_to_the_picked_cost_center_and_account_and_lists_only_the_warehouses_items(): void
+    {
+        $other = Warehouse::create(['name_ar' => 'فرعي', 'code' => 'W2', 'is_main' => false, 'is_active' => true]);
+        $oil = Product::create(['name_ar' => 'زيت 15W40', 'sku' => 'OIL', 'track_inventory' => true, 'is_active' => true]);
+        $tyre = Product::create(['name_ar' => 'إطار', 'sku' => 'TYR', 'track_inventory' => true, 'is_active' => true]);
+        app(StockService::class)->receive(['product_id' => $oil->id, 'warehouse_id' => $this->warehouse->id, 'quantity' => 10, 'unit_cost' => 20, 'type' => 'opening']);
+        app(StockService::class)->receive(['product_id' => $tyre->id, 'warehouse_id' => $other->id, 'quantity' => 4, 'unit_cost' => 500, 'type' => 'opening']);
+
+        $names = fn (int $warehouseId) => collect($this->getJson(route('lookup.products', ['warehouse_id' => $warehouseId, 'q' => 'ز']))->json('data'))->pluck('sku')->all();
+        $this->assertSame(['OIL'], $names($this->warehouse->id));
+        $this->assertSame([], $names($other->id));
+        $this->assertSame(['TYR'], collect($this->getJson(route('lookup.products', ['warehouse_id' => $other->id, 'q' => 'إ']))->json('data'))->pluck('sku')->all());
+
+        $center = CostCenter::create(['code' => 'CC-VEH', 'name_ar' => 'السيارات', 'is_active' => true]);
+        $account = Account::where('type', 'expense')->where('is_parent', false)->where('id', '!=', app(AccountMap::class)->id('maintenance_expense'))->firstOrFail();
+        $order = app(MaintenanceService::class)->open($this->loader, ['date' => '2026-06-10']);
+
+        $this->post(route('equipment.maintenance.issue', $order), [
+            'warehouse_id' => $this->warehouse->id, 'cost_center_id' => $center->id, 'account_id' => $account->id,
+            'lines' => [['product_id' => $oil->id, 'quantity' => 5]],
+        ])->assertSessionHasNoErrors();
+
+        $item = $order->items()->firstOrFail();
+        $this->assertSame($center->id, (int) $item->cost_center_id);
+        $this->assertSame($account->id, (int) $item->account_id);
+        $this->assertSame(100.0, round((float) $account->fresh()->balance, 2));
+        $this->assertSame(0.0, $this->balance('maintenance_expense'));
+        $line = JournalEntryLine::where('account_id', $account->id)->firstOrFail();
+        $this->assertSame($center->id, (int) $line->cost_center_id);
+
+        // A parent (non-posting) account is refused.
+        $parent = Account::where('type', 'expense')->where('is_parent', true)->first();
+        if ($parent) {
+            $this->post(route('equipment.maintenance.issue', $order), [
+                'warehouse_id' => $this->warehouse->id, 'account_id' => $parent->id, 'lines' => [['product_id' => $oil->id, 'quantity' => 1]],
+            ])->assertSessionHasErrors('account_id');
+        }
     }
 
     public function test_hourly_customer_rental_with_daily_minimum_is_invoiced_once(): void

@@ -12,6 +12,7 @@ use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\Department;
 use App\Models\JobPosition;
+use App\Models\InventoryStock;
 use App\Models\Product;
 use App\Models\Property;
 use App\Models\Supplier;
@@ -70,6 +71,9 @@ class LookupController extends Controller
         $results = Product::query()
             ->where('is_active', true)
             ->when($request->boolean('stockable'), fn ($query) => $query->where('type', '!=', 'service'))
+            // Only what is in that warehouse (maintenance issue, stock out): never offer an item the store does not hold.
+            ->when($request->filled('warehouse_id'), fn ($query) => $query->whereIn('id', InventoryStock::query()
+                ->where('warehouse_id', $request->integer('warehouse_id'))->where('quantity', '>', 0)->select('product_id')))
             ->when($q !== '', fn ($query) => $query->where(fn ($w) => $w
                 ->where('name_ar', 'like', "%{$q}%")
                 ->orWhere('name_en', 'like', "%{$q}%")
@@ -138,6 +142,7 @@ class LookupController extends Controller
         if ($name === 'accounts') {
             $query->when($request->query('type'), fn ($q, $type) => $q->where('type', $type))
                 ->when($request->boolean('parents'), fn ($q) => $q->where('is_parent', true))
+                ->when($request->boolean('leaf'), fn ($q) => $q->where('is_parent', false))
                 // A box's ledger, a customer group's receivables, an asset category's accounts: only what the form behind
                 // the picker accepts.
                 ->when($request->boolean('box_ledger'), fn ($q) => $q->whereIn('id', BankAccount::linkableLedgers()->pluck('id')))

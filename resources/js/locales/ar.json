@@ -5651,7 +5651,10 @@
         "completed_n": "مكتمل {n0}",
         "line_quantity_n": "كمية السطر {n0}",
         "available_n": "المتوفر: {n0}",
-        "complete_the_maintenance_n_items": "إكمال الصيانة ({n0} بند)"
+        "complete_the_maintenance_n_items": "إكمال الصيانة ({n0} بند)",
+        "cost_center": "مركز التكلفة",
+        "expense_account": "حساب المصروف",
+        "default_maintenance_account": "مصروفات الصيانة (الافتراضي)"
     },
     "eq2_equipment_preparations_form": {
         "equipment": "المعدات"
