@@ -9,6 +9,7 @@ use App\Models\Currency;
 use App\Models\Customer;
 use App\Models\CustomerPayment;
 use App\Models\DebitNote;
+use App\Models\Equipment;
 use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\JournalEntry;
@@ -546,10 +547,16 @@ class TemplateData
     protected function items($items): array
     {
         return $items->values()->map(fn ($item, $i) => $this->row(
-            $i + 1, $item->product?->sku ?? '', $item->item_name, $item->description ?? null, $item->product?->unit?->name_ar ?? '',
+            $i + 1, $item->product?->sku ?? '', $item->item_name, $item->description ?? null, $this->unitOf($item),
             (float) $item->quantity, (float) $item->unit_price, (float) ($item->discount ?? 0), (float) $item->tax_rate,
             isset($item->tax_amount) ? (float) $item->tax_amount : null,
         ))->all();
+    }
+
+    /** The unit of a line: the billing basis of an equipment line (hour, day, month), else its product's unit. */
+    protected function unitOf($item): string
+    {
+        return ($item->billing_basis ?? null) ? (Equipment::BASES[$item->billing_basis] ?? '') : ($item->product?->unit?->name_ar ?? '');
     }
 
     protected function row(int $index, string $sku, ?string $name, ?string $description, string $unit, float $qty, float $price, float $discount, float $rate, ?float $tax = null): array
