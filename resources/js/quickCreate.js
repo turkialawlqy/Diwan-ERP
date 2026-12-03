@@ -55,6 +55,7 @@ export const quickCreate = {
             text('sku', 'رمز الصنف (SKU)'),
             text('barcode', 'الباركود'),
             { key: 'category_id', label: 'التصنيف', type: 'select', lookup: 'categories', entity: 'category', defaultFirst: true },
+            { key: 'cost_center_id', label: 'مركز التكلفة (اختياري)', type: 'select', lookup: 'cost_centers', entity: 'cost_center', empty: 'بدون' },
             { key: 'unit_id', label: 'الوحدة', type: 'select', lookup: 'units', entity: 'unit', defaultFirst: true },
             num('purchase_price', 'سعر الشراء'),
             num('selling_price', 'سعر البيع', { required: true }),

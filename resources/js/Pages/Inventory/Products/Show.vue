@@ -35,7 +35,7 @@ const trackingLabel = computed(() => ({ none: t('i_common.none'), batch: t('i_pr
 <template>
     <AppLayout>
         <Head :title="product.name_ar" />
-        <PageHeader :title="product.name_ar" :subtitle="`${product.sku || ''} · ${$t('i_products_edit.tracking')}: ${trackingLabel[product.tracking] || $t('i_common.none')}${product.is_kit ? ' · ' + $t('i_products_show.kit') : ''}`" :crumbs="[{ label: 'الأصناف', href: route('inventory.products.index') }, { label: product.name_ar }]">
+        <PageHeader :title="product.name_ar" :subtitle="`${product.sku || ''} · ${$t('i_products_edit.tracking')}: ${trackingLabel[product.tracking] || $t('i_common.none')}${product.is_kit ? ' · ' + $t('i_products_show.kit') : ''}${product.cost_center ? ' · ' + product.cost_center.code + ' ' + product.cost_center.name_ar : ''}`" :crumbs="[{ label: 'الأصناف', href: route('inventory.products.index') }, { label: product.name_ar }]">
             <template #actions>
                 <Link :href="route('inventory.reports.item-card', { product_id: product.id })" class="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold">{{ $t('i_products_show.item_card') }}</Link>
                 <Link v-if="$can('inventory.products.edit')" :href="route('inventory.products.edit', product.id)" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">{{ $t('ui.edit') }}</Link>

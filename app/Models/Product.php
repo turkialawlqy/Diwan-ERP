@@ -17,6 +17,7 @@ class Product extends Model
     protected $fillable = [
         'company_id',
         'category_id',
+        'cost_center_id',
         'unit_id',
         'name_ar',
         'name_en',
@@ -84,6 +85,11 @@ class Product extends Model
     public function scopeWithStockTotal($query)
     {
         return $query->withSum('stocks', 'quantity');
+    }
+
+    public function costCenter(): BelongsTo
+    {
+        return $this->belongsTo(CostCenter::class);
     }
 
     public function category(): BelongsTo

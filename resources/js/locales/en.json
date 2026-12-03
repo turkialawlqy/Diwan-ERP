@@ -3703,7 +3703,8 @@
         "example_dell_inspiron_laptop": "Example: Dell Inspiron laptop...",
         "no_category": "No category",
         "scan_the_barcode_here": "Scan the barcode here...",
-        "saving": "Saving..."
+        "saving": "Saving...",
+        "cost_center": "Cost center (optional)"
     },
     "i_products_edit": {
         "stock_item": "Stock item",

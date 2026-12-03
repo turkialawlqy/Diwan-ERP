@@ -497,5 +497,6 @@
     "حساب مجمع الإهلاك": "Accumulated depreciation account",
     "حساب مصروف الإهلاك": "Depreciation expense account",
     "الحساب الافتراضي": "Default account",
-    "كل التقارير": "All reports"
+    "كل التقارير": "All reports",
+    "مركز التكلفة (اختياري)": "Cost center (optional)"
 }
