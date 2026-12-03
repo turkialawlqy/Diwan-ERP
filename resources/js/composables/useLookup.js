@@ -6,7 +6,7 @@ import axios from 'axios';
  * status: '' | 'loading' | 'empty' | 'forbidden' | 'error' so pickers can say
  * why nothing is listed instead of staying silent.
  */
-export function useLookup(routeName, { delay = 250, minLength = 1 } = {}) {
+export function useLookup(routeName, { delay = 250, minLength = 1, params = () => ({}) } = {}) {
     const term = ref('');
     const results = ref([]);
     const status = ref('');
@@ -21,7 +21,7 @@ export function useLookup(routeName, { delay = 250, minLength = 1 } = {}) {
             const current = ++sequence;
             status.value = 'loading';
             try {
-                const { data } = await axios.get(route(typeof routeName === 'function' ? routeName() : routeName), { params: { q } });
+                const { data } = await axios.get(route(typeof routeName === 'function' ? routeName() : routeName), { params: { q, ...params() } });
                 if (current !== sequence) return; // a newer search is in flight
                 results.value = data.data;
                 status.value = results.value.length ? '' : 'empty';

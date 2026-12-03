@@ -7,11 +7,13 @@ const props = defineProps({
     modelValue: [Number, String, null],
     initial: { type: Object, default: null },
     placeholder: { type: String, default: '' },
+    // Only items with stock in this warehouse.
+    warehouseId: { type: [Number, String, null], default: null },
 });
 const emit = defineEmits(['update:modelValue', 'select']);
 
 const selected = ref(props.initial);
-const { term, results, status, search, reset, messages } = useLookup('lookup.products');
+const { term, results, status, search, reset, messages } = useLookup('lookup.products', { params: () => (props.warehouseId ? { warehouse_id: props.warehouseId } : {}) });
 
 watch(() => props.initial, (v) => { selected.value = v; });
 watch(() => props.modelValue, (v) => { if (!v) selected.value = null; });

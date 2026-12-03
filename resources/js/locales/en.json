@@ -5653,7 +5653,10 @@
         "completed_n": "Completed {n0}",
         "line_quantity_n": "Line quantity {n0}",
         "available_n": "Available: {n0}",
-        "complete_the_maintenance_n_items": "Complete the maintenance ({n0} items)"
+        "complete_the_maintenance_n_items": "Complete the maintenance ({n0} items)",
+        "cost_center": "Cost center",
+        "expense_account": "Expense account",
+        "default_maintenance_account": "Maintenance expense (default)"
     },
     "eq2_equipment_preparations_form": {
         "equipment": "Equipment"
@@ -8823,6 +8826,5 @@
         "syncing": "Sending...",
         "signed_out": "The login expired; sign in again (the saved sales stay on this device).",
         "refused": "The sale was refused."
-
     }
 }

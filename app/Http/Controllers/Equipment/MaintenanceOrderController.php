@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Equipment;
 
 use App\Http\Controllers\Controller;
+use App\Models\Account;
+use App\Models\CostCenter;
 use App\Models\Equipment;
 use App\Models\InventoryStock;
 use App\Models\MaintenanceOrder;
@@ -104,7 +106,7 @@ class MaintenanceOrderController extends Controller
 
     public function show(MaintenanceOrder $order)
     {
-        $order->load(['equipment', 'warehouse:id,name_ar', 'items.product:id,name_ar,sku', 'items.warehouse:id,name_ar', 'items.issuer:id,name', 'schedules:id']);
+        $order->load(['equipment', 'warehouse:id,name_ar', 'items.product:id,name_ar,sku', 'items.warehouse:id,name_ar', 'items.issuer:id,name', 'items.costCenter:id,code,name_ar', 'items.account:id,code,name_ar', 'schedules:id']);
         $equipment = $order->equipment;
         $schedules = $equipment->schedules()->with('product:id,name_ar,sku')->where('is_active', true)->orderBy('name')->get()
             ->map(fn ($s) => $s->only(['id', 'name', 'product_id', 'default_quantity', 'interval_hours', 'interval_km', 'interval_days']) + [
@@ -118,6 +120,8 @@ class MaintenanceOrderController extends Controller
             'selected' => $order->schedules->pluck('id'),
             'schedules' => $schedules,
             'warehouses' => Warehouse::where('is_active', true)->get(['id', 'name_ar']),
+            'costCenters' => CostCenter::where('is_active', true)->orderBy('code')->get(['id', 'code', 'name_ar']),
+            'expenseAccounts' => Account::where('type', 'expense')->where('is_parent', false)->orderBy('code')->get(['id', 'code', 'name_ar']),
             'stock' => InventoryStock::whereIn('product_id', $productIds)->get(['product_id', 'warehouse_id', 'quantity'])
                 ->groupBy('product_id')->map(fn ($g) => $g->pluck('quantity', 'warehouse_id')),
         ]);
@@ -140,12 +144,15 @@ class MaintenanceOrderController extends Controller
         $data = $request->validate([
             'warehouse_id' => 'required|tenant_exists:warehouses,id',
             'date' => 'nullable|date',
+            'cost_center_id' => 'nullable|tenant_exists:cost_centers,id',
+            'account_id' => 'nullable|tenant_exists:accounts,id',
             'lines' => 'required|array|min:1',
             'lines.*.product_id' => 'required|tenant_exists:products,id',
             'lines.*.quantity' => 'required|numeric|min:0.001',
             'lines.*.schedule_id' => 'nullable|integer',
-        ], [], ['warehouse_id' => 'المستودع', 'lines.*.quantity' => 'الكمية', 'lines.*.product_id' => 'الصنف']);
-        $total = $service->issue($order, $data['lines'], (int) $data['warehouse_id'], $data['date'] ?? null);
+        ], [], ['warehouse_id' => 'المستودع', 'cost_center_id' => 'مركز التكلفة', 'account_id' => 'الحساب', 'lines.*.quantity' => 'الكمية', 'lines.*.product_id' => 'الصنف']);
+        $total = $service->issue($order, $data['lines'], (int) $data['warehouse_id'], $data['date'] ?? null,
+            ($data['cost_center_id'] ?? null) ? (int) $data['cost_center_id'] : null, ($data['account_id'] ?? null) ? (int) $data['account_id'] : null);
 
         return back()->with('success', 'تم صرف الأصناف وخصمها من المخزون بتكلفة '.number_format($total, 2));
     }

@@ -2,6 +2,7 @@
 
 namespace App\Services\Equipment;
 
+use App\Models\Account;
 use App\Models\Equipment;
 use App\Models\EquipmentMaintenanceSchedule;
 use App\Models\MaintenanceOrder;
@@ -61,7 +62,7 @@ class MaintenanceService
      *
      * @param  array  $lines  [product_id, quantity, schedule_id?, batch_id?, serials?]
      */
-    public function issue(MaintenanceOrder $order, array $lines, ?int $warehouseId = null, ?string $date = null): float
+    public function issue(MaintenanceOrder $order, array $lines, ?int $warehouseId = null, ?string $date = null, ?int $costCenterId = null, ?int $accountId = null): float
     {
         if ($order->status !== 'open') {
             throw ValidationException::withMessages(['items' => 'لا يمكن الصرف على أمر صيانة مكتمل.']);
@@ -72,6 +73,11 @@ class MaintenanceService
             $warehouseId = $this->documentStock->warehouse($warehouseId ?? $order->warehouse_id);
             $date ??= now()->toDateString();
             $total = 0.0;
+            // Charged to the centre and account the storekeeper picked; by default the equipment's own centre and maintenance expense.
+            $costCenterId ??= $equipment->cost_center_id;
+            if ($accountId && ! Account::where('id', $accountId)->where('type', 'expense')->where('is_parent', false)->exists()) {
+                throw ValidationException::withMessages(['account_id' => 'اختر حساب مصروف فرعياً (غير رئيسي).']);
+            }
 
             foreach ($lines as $line) {
                 $quantity = (float) ($line['quantity'] ?? 0);
@@ -84,6 +90,8 @@ class MaintenanceService
                     'product_id' => $product->id,
                     'warehouse_id' => $warehouseId,
                     'schedule_id' => ($line['schedule_id'] ?? null) ? $this->ownSchedules($equipment, [$line['schedule_id']])[0] ?? null : null,
+                    'cost_center_id' => $costCenterId,
+                    'account_id' => $accountId,
                     'quantity' => $quantity,
                     'issued_by' => auth()->id(),
                 ]);
@@ -105,7 +113,8 @@ class MaintenanceService
                     'description' => "صرف قطع غيار لأمر الصيانة {$order->number} - {$equipment->name} ({$equipment->code})",
                     'source' => $order,
                     'lines' => [
-                        ['role' => 'maintenance_expense', 'debit' => round($total, 2), 'cost_center_id' => $equipment->cost_center_id],
+                        array_filter(['role' => $accountId ? null : 'maintenance_expense', 'account_id' => $accountId, 'debit' => round($total, 2),
+                            'cost_center_id' => $costCenterId, 'dimensions' => true], fn ($v) => $v !== null),
                         ['role' => 'inventory', 'credit' => round($total, 2)],
                     ],
                 ]);
