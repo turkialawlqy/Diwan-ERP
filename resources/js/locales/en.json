@@ -3078,7 +3078,14 @@
         "closing_balance": "Closing balance",
         "search_account": "Search by account number or name...",
         "cost_center": "Cost center",
-        "all_centers": "All centers"
+        "all_centers": "All centers",
+        "cost_statement": "Cost centre statement",
+        "all_accounts": "— All accounts (centre statement) —",
+        "with_children": "Include sub-centres",
+        "by_account": "Summary by account",
+        "net_debit_credit": "Net (debit − credit)",
+        "centers_n": "Includes {n} centres (the centre and its sub-centres)",
+        "total": "Total"
     },
     "a_wht": {
         "date": "Date",
