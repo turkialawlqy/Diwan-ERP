@@ -124,6 +124,7 @@ return [
         'equipment_preparations',
         'equipment_readings',
         'equipment_rentals',
+        'equipment_rental_contracts',
         'expenses',
         'fixed_assets',
         'goods_receipt_items',
