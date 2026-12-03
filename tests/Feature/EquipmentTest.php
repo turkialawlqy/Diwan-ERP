@@ -4,13 +4,13 @@ namespace Tests\Feature;
 
 use App\Models\Account;
 use App\Models\Company;
-use App\Models\Customer;
 use App\Models\CostCenter;
-use App\Models\JournalEntryLine;
+use App\Models\Customer;
 use App\Models\Equipment;
 use App\Models\EquipmentMaintenanceSchedule;
 use App\Models\EquipmentRental;
 use App\Models\Invoice;
+use App\Models\JournalEntryLine;
 use App\Models\MaintenanceOrder;
 use App\Models\Product;
 use App\Models\ProjectCost;
