@@ -29,6 +29,7 @@ const form = useForm({
     name_ar: '',
     name_en: '',
     category_id: props.categories?.[0]?.id || '',
+    cost_center_id: '',
     unit_id: props.units?.[0]?.id || '',
     sku: props.suggestedSku || '',
     barcode: '',
@@ -142,6 +143,12 @@ const submit = () => {
                                 placeholder="Dell Inspiron Laptop..."
                                 class="w-full text-xs rounded-xl border border-slate-200 px-3 py-2.5 focus:border-indigo-500 font-medium"
                             />
+                        </div>
+
+                        <!-- Cost center (optional) -->
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">{{ $t('i_products_create.cost_center') }}</label>
+                            <SelectCreate v-model="form.cost_center_id" :options="costCenters" entity="cost_center" :label="(cc) => `${cc.code} - ${cc.name_ar}`" placeholder="—" />
                         </div>
 
                         <!-- Category -->

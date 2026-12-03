@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Category;
+use App\Models\CostCenter;
 use App\Models\InventoryStock;
 use App\Models\Product;
 use App\Models\ProductBatch;
@@ -90,10 +91,12 @@ class ProductController extends Controller
     {
         $categories = Category::where('is_active', true)->get(['id', 'name_ar', 'name_en']);
         $units = Unit::all(['id', 'name_ar', 'name_en']);
+        $costCenters = CostCenter::where('is_active', true)->orderBy('code')->get(['id', 'code', 'name_ar']);
         $warehouses = Warehouse::where('is_active', true)->get(['id', 'name_ar', 'name_en']);
 
         return Inertia::render('Inventory/Products/Create', [
             'categories' => $categories,
+            'costCenters' => $costCenters,
             'units' => $units,
             'warehouses' => $warehouses,
             'suggestedSku' => $this->peekNumber('product'),
@@ -119,6 +122,7 @@ class ProductController extends Controller
             'name_ar' => 'required|string|max:255',
             'name_en' => 'nullable|string|max:255',
             'category_id' => 'nullable|tenant_exists:categories,id',
+            'cost_center_id' => 'nullable|tenant_exists:cost_centers,id',
             'unit_id' => 'nullable|tenant_exists:units,id',
             'sku' => ['nullable', 'string', 'max:100', $this->uniqueSku($companyId)],
             'barcode' => 'nullable|string|max:100',
@@ -153,6 +157,7 @@ class ProductController extends Controller
             $product = Product::create([
                 'company_id' => $companyId,
                 'category_id' => $validated['category_id'] ?? null,
+                'cost_center_id' => $validated['cost_center_id'] ?? null,
                 'unit_id' => $validated['unit_id'] ?? null,
                 'name_ar' => $validated['name_ar'],
                 'name_en' => $validated['name_en'] ?? null,
@@ -229,6 +234,7 @@ class ProductController extends Controller
             'product' => $product,
             'imageUrl' => $product->image_url,
             'categories' => $categories,
+            'costCenters' => CostCenter::where('is_active', true)->orderBy('code')->get(['id', 'code', 'name_ar']),
             'units' => $units,
             'vatCategories' => config('zatca.vat_categories'),
             'exemptionReasons' => config('zatca.exemption_reasons'),
@@ -245,6 +251,7 @@ class ProductController extends Controller
             'name_ar' => 'required|string|max:255',
             'name_en' => 'nullable|string|max:255',
             'category_id' => 'nullable|tenant_exists:categories,id',
+            'cost_center_id' => 'nullable|tenant_exists:cost_centers,id',
             'unit_id' => 'nullable|tenant_exists:units,id',
             'sku' => ['nullable', 'string', 'max:100', $this->uniqueSku($product->company_id, $product->id)],
             'barcode' => 'nullable|string|max:100',
@@ -332,7 +339,7 @@ class ProductController extends Controller
      */
     public function show(Product $product)
     {
-        $product->load(['category:id,name_ar', 'unit:id,name_ar', 'units.unit:id,name_ar', 'kitItems.component:id,name_ar,sku']);
+        $product->load(['category:id,name_ar', 'costCenter:id,code,name_ar', 'unit:id,name_ar', 'units.unit:id,name_ar', 'kitItems.component:id,name_ar,sku']);
 
         return Inertia::render('Inventory/Products/Show', [
             'product' => $product,

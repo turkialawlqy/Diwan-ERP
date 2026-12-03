@@ -3703,7 +3703,8 @@
         "example_dell_inspiron_laptop": "مثال: لابتوب ديل انسبيرون...",
         "no_category": "بدون تصنيف",
         "scan_the_barcode_here": "امسح الباركود هنا...",
-        "saving": "جاري الحفظ..."
+        "saving": "جاري الحفظ...",
+        "cost_center": "مركز التكلفة (اختياري)"
     },
     "i_products_edit": {
         "stock_item": "صنف مخزني",

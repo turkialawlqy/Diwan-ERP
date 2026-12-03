@@ -8,10 +8,10 @@ import Field from '@/Components/UI/Field.vue';
 import ProductImageField from '@/Components/Products/ProductImageField.vue';
 import VatFields from '@/Components/Products/VatFields.vue';
 
-const props = defineProps({ product: Object, imageUrl: String, categories: Array, units: Array, vatCategories: Object, exemptionReasons: Object });
+const props = defineProps({ product: Object, imageUrl: String, categories: Array, costCenters: Array, units: Array, vatCategories: Object, exemptionReasons: Object });
 const p = props.product;
 const form = useForm({
-    name_ar: p.name_ar, name_en: p.name_en || '', category_id: p.category_id || '', unit_id: p.unit_id || '', sku: p.sku || '', barcode: p.barcode || '',
+    name_ar: p.name_ar, name_en: p.name_en || '', category_id: p.category_id || '', cost_center_id: p.cost_center_id || '', unit_id: p.unit_id || '', sku: p.sku || '', barcode: p.barcode || '',
     description: p.description || '', purchase_price: p.purchase_price, selling_price: p.selling_price, tax_rate: p.tax_rate, min_stock_alert: p.min_stock_alert,
     track_inventory: !!p.track_inventory, type: p.type, tracking: p.tracking || 'none', reorder_level: p.reorder_level, reorder_quantity: p.reorder_quantity,
     vat_category: p.vat_category || 'S', vat_exemption_code: p.vat_exemption_code || '',
@@ -30,6 +30,7 @@ const inp = 'w-full rounded-xl border-slate-200 text-xs';
                 <Field :label="$t('i_products_edit.name_in_english')" class="md:col-span-2"><input v-model="form.name_en" :class="inp" /></Field>
                 <Field :label="$t('i_products_edit.code_sku')"><input v-model="form.sku" :class="inp" class="font-mono" /></Field>
                 <Field :label="$t('i_products_edit.barcode')"><input v-model="form.barcode" :class="inp" class="font-mono" /></Field>
+                <Field :label="$t('i_products_create.cost_center')"><SelectCreate v-model="form.cost_center_id" :options="costCenters" entity="cost_center" :label="(cc) => `${cc.code} - ${cc.name_ar}`" placeholder="—" /></Field>
                 <Field :label="$t('i_products_edit.category')"><SelectCreate v-model="form.category_id" :options="categories" entity="category" label="name_ar" placeholder="—" /></Field>
                 <Field :label="$t('i_products_edit.base_unit')"><SelectCreate v-model="form.unit_id" :options="units" entity="unit" label="name_ar" placeholder="—" /></Field>
                 <Field :label="$t('i_products_edit.type')"><select v-model="form.type" :class="inp"><option value="product">{{ $t('i_products_edit.stock_item') }}</option><option value="service">{{ $t('i_products_edit.service') }}</option></select></Field>
