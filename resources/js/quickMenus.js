@@ -63,6 +63,7 @@ export const addMenu = [
         { label: 'مشروع', route: 'projects.create', icon: BriefcaseIcon },
         { label: 'توزيع تكاليف غير مباشرة', route: 'projects.allocations.create', icon: BriefcaseIcon },
         { label: 'تحضير معدة', route: 'equipment.preparations.create', icon: WrenchScrewdriverIcon },
+        { label: 'عقد تأجير معدات', route: 'equipment.contracts.create', icon: WrenchScrewdriverIcon },
     ] },
 ];
 

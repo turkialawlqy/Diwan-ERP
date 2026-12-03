@@ -6,6 +6,8 @@ use App\Models\Equipment;
 use App\Models\EquipmentBilling;
 use App\Models\EquipmentReading;
 use App\Models\EquipmentRental;
+use App\Models\EquipmentRentalContract;
+use App\Models\Invoice;
 use App\Models\ProjectCost;
 use App\Models\Supplier;
 use App\Services\Accounting\PostingService;
@@ -164,6 +166,114 @@ class RentalBilling
             }
 
             return $billing;
+        });
+    }
+
+    /**
+     * What a period costs for every active line of a contract. A line outside the period, already billed
+     * for it or with nothing to bill is listed with the reason and left out of the totals.
+     */
+    public function previewContract(EquipmentRentalContract $contract, Carbon $from, Carbon $to): array
+    {
+        $lines = [];
+        foreach ($contract->lines()->with('equipment')->where('status', 'active')->orderBy('id')->get() as $rental) {
+            $row = ['rental_id' => $rental->id, 'number' => $rental->number, 'equipment' => $rental->equipment->only(['id', 'code', 'name']),
+                'basis' => $rental->billing_basis, 'rate' => $rental->rate, 'skipped' => null];
+            try {
+                [$lineFrom, $lineTo] = $this->clip($rental, $from, $to);
+            } catch (ValidationException) {
+                $lines[] = array_merge($row, ['quantity' => 0, 'amount' => 0, 'tax' => 0, 'skipped' => 'outside']);
+
+                continue;
+            }
+            $row += ['from' => $lineFrom->toDateString(), 'to' => $lineTo->toDateString()];
+            if ($this->overlapping('out', $rental->equipment_id, $rental->id, $lineFrom, $lineTo)) {
+                $lines[] = array_merge($row, ['quantity' => 0, 'amount' => 0, 'tax' => 0, 'skipped' => 'billed']);
+
+                continue;
+            }
+            $q = $this->quantity($rental->equipment, $rental->billing_basis, $lineFrom, $lineTo, $rental->min_hours_per_day, $rental->id);
+            $amount = round($q['quantity'] * $rental->rate, 2);
+            $tax = $rental->type === 'customer' ? round($amount * $rental->tax_rate / 100, 2) : 0.0;
+            $lines[] = array_merge($row, ['quantity' => $q['quantity'], 'amount' => $amount, 'tax' => $tax, 'skipped' => $q['quantity'] > 0 ? null : 'empty']);
+        }
+        $billable = collect($lines)->whereNull('skipped');
+
+        return ['lines' => $lines, 'amount' => round($billable->sum('amount'), 2), 'tax' => round($billable->sum('tax'), 2),
+            'total' => round($billable->sum('amount') + $billable->sum('tax'), 2)];
+    }
+
+    /**
+     * Bills a period for all active lines of a contract: ONE tax invoice (one item per equipment) for a customer
+     * contract, a project cost per equipment for an internal one. Each line keeps its own billing record, so its
+     * billed-until date and its history stay per equipment.
+     *
+     * @param  array  $data  period_from, period_to, date?
+     * @return array{invoice: ?Invoice, billings: array<int, EquipmentBilling>}
+     */
+    public function billContract(EquipmentRentalContract $contract, array $data): array
+    {
+        return DB::transaction(function () use ($contract, $data) {
+            $contract = EquipmentRentalContract::lockForUpdate()->findOrFail($contract->id);
+            $from = Carbon::parse($data['period_from'])->startOfDay();
+            $to = Carbon::parse($data['period_to'])->startOfDay();
+            $plan = collect($this->previewContract($contract, $from, $to)['lines'])->whereNull('skipped')->keyBy('rental_id');
+            if ($plan->isEmpty()) {
+                throw ValidationException::withMessages(['period_from' => 'لا يوجد بند قابل للفوترة في هذه الفترة (خارج مدة البنود أو فوترت سابقاً أو بلا كمية؛ أدخل القراءات اليومية للبنود بالساعة).']);
+            }
+            $date = $data['date'] ?? $to->toDateString();
+
+            if ($contract->type !== 'customer') {
+                $billings = [];
+                foreach ($contract->lines()->whereIn('id', $plan->keys())->orderBy('id')->get() as $rental) {
+                    $billings[] = $this->bill($rental, ['period_from' => $plan[$rental->id]['from'], 'period_to' => $plan[$rental->id]['to'], 'date' => $date]);
+                }
+
+                return ['invoice' => null, 'billings' => $billings];
+            }
+
+            $rentals = $contract->lines()->with('equipment')->whereIn('id', $plan->keys())->orderBy('id')->get();
+            $items = $rentals->map(function (EquipmentRental $rental) use ($plan) {
+                $row = $plan[$rental->id];
+                $unit = Equipment::BASES[$rental->billing_basis];
+
+                return [
+                    'item_name' => "تأجير {$rental->equipment->name} ({$rental->equipment->code})".($rental->with_operator ? ' مع مشغّل' : ''),
+                    'description' => "الفترة {$row['from']} — {$row['to']} — {$row['quantity']} {$unit}",
+                    'quantity' => $row['quantity'],
+                    'unit_price' => $rental->rate,
+                    'tax_rate' => $rental->tax_rate,
+                ];
+            })->all();
+            $invoice = $this->invoices->create([
+                'customer_id' => $contract->customer_id,
+                'invoice_date' => $date,
+                'supply_date' => $from->toDateString(),
+                'payment_method' => 'credit',
+                'payment_status' => 'unpaid',
+                'reference_number' => $contract->number,
+                'notes' => trim("عقد تأجير {$contract->number} — الفترة {$from->toDateString()} — {$to->toDateString()}".($contract->site ? " — الموقع: {$contract->site}" : '')),
+            ], $items, ['issue_stock' => false, 'check_credit' => false, 'revenue_role' => 'rental_revenue']);
+
+            // The invoice's tax is split between the lines so that they add up to it exactly.
+            $taxLeft = (float) $invoice->tax_amount;
+            $billings = [];
+            foreach ($rentals->values() as $i => $rental) {
+                $row = $plan[$rental->id];
+                $tax = $i === $rentals->count() - 1 ? round($taxLeft, 2) : $row['tax'];
+                $taxLeft -= $tax;
+                $billings[] = EquipmentBilling::create([
+                    'direction' => 'out', 'equipment_id' => $rental->equipment_id, 'rental_id' => $rental->id,
+                    'period_from' => $row['from'], 'period_to' => $row['to'], 'quantity' => $row['quantity'], 'unit' => $rental->billing_basis,
+                    'rate' => $rental->rate, 'amount' => $row['amount'], 'tax_amount' => $tax, 'invoice_id' => $invoice->id,
+                    'reference' => $invoice->invoice_number, 'created_by' => auth()->id(),
+                ]);
+                if (! $rental->billed_until || Carbon::parse($row['to'])->gt($rental->billed_until)) {
+                    $rental->update(['billed_until' => $row['to']]);
+                }
+            }
+
+            return ['invoice' => $invoice, 'billings' => $billings];
         });
     }
 

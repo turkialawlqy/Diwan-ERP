@@ -13,11 +13,16 @@ class EquipmentRental extends Model
 {
     use Auditable, BelongsToCompany;
 
-    protected $fillable = ['company_id', 'number', 'type', 'equipment_id', 'customer_id', 'project_id', 'billing_basis', 'rate', 'min_hours_per_day',
+    protected $fillable = ['company_id', 'contract_id', 'number', 'type', 'equipment_id', 'customer_id', 'project_id', 'billing_basis', 'rate', 'min_hours_per_day',
         'with_operator', 'tax_rate', 'start_date', 'end_date', 'billed_until', 'site', 'status', 'notes', 'created_by'];
 
     protected $casts = ['rate' => 'float', 'min_hours_per_day' => 'float', 'with_operator' => 'boolean', 'tax_rate' => 'float',
         'start_date' => 'date', 'end_date' => 'date', 'billed_until' => 'date'];
+
+    public function contract(): BelongsTo
+    {
+        return $this->belongsTo(EquipmentRentalContract::class, 'contract_id');
+    }
 
     public function equipment(): BelongsTo
     {

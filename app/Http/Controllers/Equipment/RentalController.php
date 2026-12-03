@@ -8,17 +8,21 @@ use App\Models\EquipmentRental;
 use App\Models\Project;
 use App\Services\Documents\DocumentNumberService;
 use App\Services\Equipment\RentalBilling;
+use App\Services\Equipment\RentalContracts;
 use App\Services\Tax\TaxProfile;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
-use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
 class RentalController extends Controller
 {
     public function index(Request $request)
     {
-        $rentals = EquipmentRental::with(['equipment:id,code,name', 'customer:id,name', 'project:id,code,name'])
+        if ($request->filled('equipment')) {
+            return redirect()->route('equipment.contracts.create', ['equipment' => $request->integer('equipment')]);
+        }
+
+        $rentals = EquipmentRental::with(['equipment:id,code,name', 'customer:id,name', 'project:id,code,name', 'contract:id,number'])
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->status))
             ->when($request->filled('type'), fn ($q) => $q->where('type', $request->type))
             ->when($request->filled('q'), fn ($q) => $q->where(fn ($w) => $w->where('number', 'like', '%'.$request->q.'%')
@@ -53,7 +57,7 @@ class RentalController extends Controller
 
     public function show(EquipmentRental $rental)
     {
-        $rental->load(['equipment', 'customer:id,name,tax_number,email', 'project:id,code,name', 'billings.invoice:id,invoice_number,total,payment_status']);
+        $rental->load(['equipment', 'customer:id,name,tax_number,email', 'project:id,code,name', 'contract:id,number', 'billings.invoice:id,invoice_number,total,payment_status']);
         $suggestFrom = $rental->billed_until ? $rental->billed_until->copy()->addDay() : $rental->start_date->copy();
         $suggestTo = $suggestFrom->copy()->endOfMonth();
         if ($rental->end_date && $suggestTo->gt($rental->end_date)) {
@@ -75,18 +79,29 @@ class RentalController extends Controller
 
     public function update(Request $request, EquipmentRental $rental)
     {
+        $request->merge(['start_date' => $request->input('start_date', $rental->start_date->toDateString())]);
         $data = $request->validate([
             'rate' => 'required|numeric|min:0',
             'min_hours_per_day' => 'nullable|numeric|min:0|max:24',
-            'end_date' => 'nullable|date|after_or_equal:'.$rental->start_date->toDateString(),
+            'start_date' => 'required|date',
+            'end_date' => 'nullable|date|after_or_equal:start_date',
             'site' => 'nullable|string|max:191',
             'with_operator' => 'boolean',
             'notes' => 'nullable|string|max:2000',
         ]);
         $data['min_hours_per_day'] = ($data['min_hours_per_day'] ?? '') === '' ? null : $data['min_hours_per_day'];
+        app(RentalContracts::class)->assertDatesFit($rental, Carbon::parse($data['start_date'])->startOfDay(), ($data['end_date'] ?? null) ? Carbon::parse($data['end_date'])->startOfDay() : null);
         $rental->update($data);
 
         return back()->with('success', 'تم تحديث العقد');
+    }
+
+    /** A contract of one equipment becomes a group contract, so that more equipment can be added to it. */
+    public function toContract(EquipmentRental $rental, RentalContracts $contracts)
+    {
+        $contract = $contracts->wrap($rental);
+
+        return redirect()->route('equipment.contracts.show', $contract)->with('success', "تم تحويل العقد إلى عقد معدات {$contract->number}؛ أضف المعدات من هذه الصفحة");
     }
 
     public function close(Request $request, EquipmentRental $rental)
@@ -182,16 +197,6 @@ class RentalController extends Controller
     /** One active contract at a time per equipment for overlapping dates. */
     protected function assertFree(array $data): void
     {
-        $equipment = Equipment::findOrFail($data['equipment_id']);
-        if ($equipment->status === 'out_of_service') {
-            throw ValidationException::withMessages(['equipment_id' => 'المعدة خارج الخدمة.']);
-        }
-        $clash = EquipmentRental::where('equipment_id', $equipment->id)->where('status', 'active')
-            ->where(fn ($q) => $q->whereNull('end_date')->orWhereDate('end_date', '>=', $data['start_date']))
-            ->when($data['end_date'] ?? null, fn ($q, $end) => $q->whereDate('start_date', '<=', $end))
-            ->first();
-        if ($clash) {
-            throw ValidationException::withMessages(['equipment_id' => "المعدة مرتبطة بعقد نشط ({$clash->number}) في نفس الفترة؛ أنهِ العقد أولاً."]);
-        }
+        app(RentalContracts::class)->assertFree($data);
     }
 }
