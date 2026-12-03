@@ -14,6 +14,7 @@ class InvoiceItem extends Model
     protected $fillable = [
         'invoice_id',
         'product_id',
+        'equipment_id', 'period_from', 'period_to', 'billing_basis',
         'item_name',
         'description',
         'quantity',
@@ -33,6 +34,8 @@ class InvoiceItem extends Model
         'tax_amount' => 'decimal:2',
         'subtotal' => 'decimal:2',
         'total' => 'decimal:2',
+        'period_from' => 'date',
+        'period_to' => 'date',
     ];
 
     public function invoice(): BelongsTo

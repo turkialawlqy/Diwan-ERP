@@ -7,6 +7,7 @@ use App\Models\Equipment;
 use App\Models\EquipmentRental;
 use App\Models\Project;
 use App\Services\Documents\DocumentNumberService;
+use App\Services\Equipment\EquipmentInvoiceLines;
 use App\Services\Equipment\RentalBilling;
 use App\Services\Equipment\RentalContracts;
 use App\Services\Tax\TaxProfile;
@@ -137,6 +138,19 @@ class RentalController extends Controller
         return back()->with('success', $rental->type === 'customer'
             ? "تم إصدار الفاتورة {$result->reference} بمبلغ ".number_format($result->amount + $result->tax_amount, 2)
             : 'تم تحميل '.number_format($result->amount, 2).' على المشروع');
+    }
+
+    /** The quantity (readings or days) and the card's price for an equipment line of the sales form. */
+    public function billingQuote(Request $request, EquipmentInvoiceLines $lines)
+    {
+        $data = $request->validate([
+            'equipment_id' => 'required|tenant_exists:equipment,id',
+            'basis' => 'required|in:hourly,daily,monthly',
+            'period_from' => 'required|date',
+            'period_to' => 'required|date|after_or_equal:period_from',
+        ]);
+
+        return response()->json($lines->quote(Equipment::findOrFail($data['equipment_id']), $data['basis'], Carbon::parse($data['period_from']), Carbon::parse($data['period_to'])));
     }
 
     public function supplierPreview(Request $request, Equipment $equipment, RentalBilling $billing)

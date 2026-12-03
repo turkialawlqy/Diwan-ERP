@@ -28,7 +28,9 @@ class EquipmentReports
     {
         $billing = fn (string $direction, ?string $type = null) => EquipmentBilling::where('direction', $direction)
             ->whereBetween('period_to', [$from->toDateString(), $to->toDateString()])
-            ->when($type, fn ($q) => $q->whereHas('rental', fn ($r) => $r->where('type', $type)))
+            ->when($type, fn ($q) => $q->where(fn ($w) => $w->whereHas('rental', fn ($r) => $r->where('type', $type))
+                // Rent invoiced directly from the sales form has no contract: it is customer revenue.
+                ->when($type === 'customer', fn ($w) => $w->orWhereNull('rental_id'))))
             ->groupBy('equipment_id')->selectRaw('equipment_id, SUM(amount) s, SUM(quantity) q')->get()->keyBy('equipment_id');
 
         $revenue = $billing('out', 'customer');

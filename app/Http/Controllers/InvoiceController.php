@@ -7,6 +7,7 @@ use App\Models\Branch;
 use App\Models\Category;
 use App\Models\CostCenter;
 use App\Models\Customer;
+use App\Models\Equipment;
 use App\Models\Invoice;
 use App\Models\PrintTemplate;
 use App\Models\Product;
@@ -19,6 +20,8 @@ use App\Services\Accounting\DimensionPolicy;
 use App\Services\Accounting\ExchangeRates;
 use App\Services\AttachmentService;
 use App\Services\Documents\FreeformTemplates;
+use App\Services\Equipment\EquipmentInvoiceLines;
+use App\Services\Saas\PlanGuard;
 use App\Services\Sales\InvoiceChanges;
 use App\Services\Sales\InvoiceService;
 use App\Services\Sales\PromotionEngine;
@@ -28,6 +31,7 @@ use App\Services\ZatcaService;
 use App\Support\BranchOptions;
 use App\Support\PickerOptions;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 
 class InvoiceController extends Controller
@@ -176,8 +180,22 @@ class InvoiceController extends Controller
             'costCenters' => CostCenter::where('is_active', true)->orderBy('code')->get(['id', 'code', 'name_ar']),
             'projects' => Project::orderBy('name')->get(['id', 'name']),
             'dimensionPolicy' => app(DimensionPolicy::class)->modes(),
+            // The equipment that can be invoiced (null when the module is off or the user may not bill rent).
+            'equipment' => ! $editing && $this->mayBillEquipment()
+                ? Equipment::where('status', '!=', 'out_of_service')->orderBy('code')->get(['id', 'code', 'name', 'status', 'hourly_rate', 'daily_rate', 'monthly_rate'])
+                : null,
             'invoice' => $editing?->load('items', 'customer:id,name,company_name,tax_number,phone,current_balance'),
         ]);
+    }
+
+    /** The equipment module runs here (plan, switch, branch) and the user may bill rent. */
+    protected function mayBillEquipment(): bool
+    {
+        $company = app(TenantManager::class)->getCompany();
+        $user = auth()->user();
+
+        return $company && $user && app(PlanGuard::class)->hasModuleHere($company, 'equipment')
+            && ($user->isCompanyOwner() || $user->can('equipment.rentals.bill'));
     }
 
     protected function validateInvoice(Request $request): array
@@ -214,6 +232,11 @@ class InvoiceController extends Controller
             'items.*.unit_price' => 'required|numeric|min:0',
             'items.*.discount' => 'nullable|numeric|min:0',
             'items.*.tax_rate' => 'nullable|numeric|min:0',
+            // Rent of equipment already added, over a period (equipment module).
+            'items.*.equipment_id' => 'nullable|integer|tenant_exists:equipment,id',
+            'items.*.period_from' => 'required_with:items.*.equipment_id|nullable|date',
+            'items.*.period_to' => 'required_with:items.*.equipment_id|nullable|date|after_or_equal:items.*.period_from',
+            'items.*.billing_basis' => 'required_with:items.*.equipment_id|nullable|in:hourly,daily,monthly',
         ] + ExchangeRates::rules());
     }
 
@@ -230,6 +253,9 @@ class InvoiceController extends Controller
     public function update(Request $request, Invoice $invoice, InvoiceChanges $changes)
     {
         $validated = $this->validateInvoice($request);
+        if (app(EquipmentInvoiceLines::class)->hasEquipmentLines($validated['items'])) {
+            return back()->withErrors(['items' => 'فوترة المعدات تُضاف عند إنشاء الفاتورة فقط.']);
+        }
         [$validated['items']] = app(PromotionEngine::class)->apply($validated['items'], (int) $validated['customer_id'], 'invoice', $validated['invoice_date'] ?? null);
         $changes->update($invoice, collect($validated)->except('items')->all(), $validated['items'], ['dimensions' => true]);
 
@@ -245,11 +271,26 @@ class InvoiceController extends Controller
 
         [$validated['items'], $promotions] = app(PromotionEngine::class)->apply($validated['items'], (int) $validated['customer_id'], 'invoice', $validated['invoice_date'] ?? null);
 
-        $invoice = app(InvoiceService::class)->create(
-            collect($validated)->except('items')->all(),
-            $validated['items'],
-            ['dimensions' => true],
-        );
+        // Rent lines: only where the equipment module is on and the user may bill rent; the periods are recorded with the invoice.
+        $equipmentLines = app(EquipmentInvoiceLines::class);
+        $withEquipment = $equipmentLines->hasEquipmentLines($validated['items']);
+        if ($withEquipment) {
+            abort_unless($this->mayBillEquipment(), 403, 'لا يمكن فوترة معدات: الوحدة غير مفعّلة أو لا تملك صلاحية فوترة التأجير.');
+            $validated['items'] = $equipmentLines->prepare($validated['items']);
+        }
+
+        $invoice = DB::transaction(function () use ($validated, $equipmentLines, $withEquipment) {
+            $invoice = app(InvoiceService::class)->create(
+                collect($validated)->except('items')->all(),
+                $validated['items'],
+                ['dimensions' => true],
+            );
+            if ($withEquipment) {
+                $equipmentLines->record($invoice);
+            }
+
+            return $invoice;
+        });
         app(AttachmentService::class)->claim($request, $invoice, 'invoice');
 
         return redirect()->route('sales.invoices.show', $invoice->id)->with('success', 'تم إنشاء الفاتورة الضريبية بنجاح وفق متطلبات هيئة الزكاة'.($promotions ? ' (طُبِّق عرض: '.implode('، ', $promotions).')' : ''));

@@ -532,6 +532,7 @@ return [
         'equipment.rentals.close' => 'equipment.rentals.edit',
         'equipment.rentals.preview' => 'equipment.rentals.bill',
         'equipment.rentals.bill' => 'equipment.rentals.bill',
+        'equipment.billing.quote' => 'equipment.rentals.bill',
         'equipment.contracts.create' => 'equipment.rentals.create',
         'equipment.contracts.store' => 'equipment.rentals.create',
         'equipment.contracts.show' => 'equipment.rentals.view',

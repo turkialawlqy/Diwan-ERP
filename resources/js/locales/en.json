@@ -8858,5 +8858,17 @@
         "recorded_hours": "Recorded hours: {n}",
         "calculated_n": "Calculated: {n}",
         "quantity_hint": "The quantity comes from the daily readings (hourly lines) or the days of the period; raise or lower it, or enter one for a line without readings."
+    },
+    "invc_eq": {
+        "add_rent": "Add equipment (rent over a period)",
+        "pick_equipment": "Pick the equipment",
+        "from": "From",
+        "to": "To",
+        "basis": "Billing basis",
+        "hourly": "Hourly",
+        "daily": "Daily",
+        "monthly": "Monthly",
+        "recorded_hours": "Recorded hours: {n}",
+        "rent_of": "Rent of {name} ({code})"
     }
 }

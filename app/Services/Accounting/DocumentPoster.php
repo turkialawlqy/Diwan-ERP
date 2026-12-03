@@ -72,7 +72,17 @@ class DocumentPoster
             $lines[] = ['role' => 'receivables', 'debit' => $total - $paid, 'description' => "ذمم {$customer} - فاتورة {$invoice->invoice_number}", 'party_type' => 'customer', 'party_id' => $invoice->customer_id];
         }
 
-        $lines[] = ['role' => $revenueRole, 'credit' => $total - $tax, 'description' => "مبيعات فاتورة {$invoice->invoice_number}"];
+        // Equipment lines (rent over a period) are rental revenue, the rest of the invoice is the usual revenue.
+        $rental = $revenueRole === 'rental_revenue' ? 0.0 : round((float) $invoice->items->whereNotNull('equipment_id')->sum('subtotal'), 2);
+        $net = round($total - $tax, 2);
+        if ($rental > 0 && $rental <= $net) {
+            if ($net - $rental > 0) {
+                $lines[] = ['role' => $revenueRole, 'credit' => round($net - $rental, 2), 'description' => "مبيعات فاتورة {$invoice->invoice_number}"];
+            }
+            $lines[] = ['role' => 'rental_revenue', 'credit' => $rental, 'description' => "إيراد تأجير معدات فاتورة {$invoice->invoice_number}"];
+        } else {
+            $lines[] = ['role' => $revenueRole, 'credit' => $total - $tax, 'description' => "مبيعات فاتورة {$invoice->invoice_number}"];
+        }
 
         if ($tax > 0) {
             $lines[] = ['role' => 'vat_output', 'credit' => $tax, 'description' => "ضريبة مخرجات فاتورة {$invoice->invoice_number}"];
@@ -90,7 +100,7 @@ class DocumentPoster
             'reference' => $invoice->invoice_number,
             'description' => "فاتورة مبيعات رقم {$invoice->invoice_number} - {$customer}",
             'source' => $invoice,
-            'lines' => $this->withDimensions($lines, [$revenueRole, 'cogs'], $invoice->cost_center_id, $invoice->project_id),
+            'lines' => $this->withDimensions($lines, [$revenueRole, 'rental_revenue', 'cogs'], $invoice->cost_center_id, $invoice->project_id),
         ]);
     }
 
