@@ -641,6 +641,7 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
         Route::post('/rentals', [EQ\RentalController::class, 'store'])->name('rentals.store');
         Route::get('/rentals/{rental}', [EQ\RentalController::class, 'show'])->name('rentals.show');
         Route::put('/rentals/{rental}', [EQ\RentalController::class, 'update'])->name('rentals.update');
+        Route::post('/rentals/{rental}/to-contract', [EQ\RentalController::class, 'toContract'])->name('rentals.to-contract');
         Route::post('/rentals/{rental}/close', [EQ\RentalController::class, 'close'])->name('rentals.close');
         Route::get('/rentals/{rental}/preview', [EQ\RentalController::class, 'preview'])->name('rentals.preview');
         Route::post('/rentals/{rental}/bill', [EQ\RentalController::class, 'bill'])->name('rentals.bill');
@@ -649,6 +650,7 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
         Route::post('/contracts', [EQ\ContractController::class, 'store'])->name('contracts.store');
         Route::get('/contracts/{contract}', [EQ\ContractController::class, 'show'])->name('contracts.show');
         Route::get('/contracts/{contract}/preview', [EQ\ContractController::class, 'preview'])->name('contracts.preview');
+        Route::put('/contracts/{contract}', [EQ\ContractController::class, 'update'])->name('contracts.update');
         Route::post('/contracts/{contract}/bill', [EQ\ContractController::class, 'bill'])->name('contracts.bill');
         Route::post('/contracts/{contract}/close', [EQ\ContractController::class, 'close'])->name('contracts.close');
         Route::post('/contracts/{contract}/lines', [EQ\ContractController::class, 'addLine'])->name('contracts.lines.store');

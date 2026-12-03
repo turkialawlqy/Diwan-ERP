@@ -160,6 +160,59 @@ class EquipmentContractTest extends TestCase
         $this->post(route('equipment.contracts.lines.store', $contract), ['equipment_id' => $this->truck->id, 'billing_basis' => 'daily', 'rate' => 1])->assertSessionHasErrors('equipment_id');
     }
 
+    public function test_an_old_single_equipment_contract_becomes_a_group_contract_so_equipment_can_be_added(): void
+    {
+        $old = EquipmentRental::create(['number' => 'ER-OLD', 'type' => 'customer', 'equipment_id' => $this->loader->id, 'customer_id' => $this->customer->id,
+            'billing_basis' => 'daily', 'rate' => 1000, 'tax_rate' => 15, 'start_date' => '2026-06-01', 'site' => 'موقع قديم', 'status' => 'active']);
+
+        $this->post(route('equipment.rentals.to-contract', $old))->assertSessionHasNoErrors();
+        $contract = EquipmentRentalContract::firstOrFail();
+        $this->assertSame($contract->id, (int) $old->fresh()->contract_id);
+        $this->assertSame($this->customer->id, (int) $contract->customer_id);
+        $this->assertSame('موقع قديم', $contract->site);
+
+        // Converting again does not make a second contract; equipment can now be added.
+        $this->post(route('equipment.rentals.to-contract', $old))->assertSessionHasNoErrors();
+        $this->assertSame(1, EquipmentRentalContract::count());
+        $this->post(route('equipment.contracts.lines.store', $contract), ['equipment_id' => $this->truck->id, 'billing_basis' => 'daily', 'rate' => 500, 'tax_rate' => 15])->assertSessionHasNoErrors();
+        $this->assertSame(2, $contract->lines()->count());
+
+        // A finished contract is not converted.
+        $done = EquipmentRental::create(['number' => 'ER-DONE', 'type' => 'customer', 'equipment_id' => Equipment::create(['code' => 'X1', 'name' => 'x', 'meter_type' => 'hours', 'status' => 'available'])->id,
+            'customer_id' => $this->customer->id, 'billing_basis' => 'daily', 'rate' => 1, 'tax_rate' => 15, 'start_date' => '2026-01-01', 'end_date' => '2026-01-31', 'status' => 'closed']);
+        $this->post(route('equipment.rentals.to-contract', $done))->assertSessionHasErrors('rental');
+    }
+
+    public function test_the_dates_of_a_contract_and_of_an_old_rental_can_be_edited_but_not_across_a_billed_period(): void
+    {
+        $payload = $this->payload(['end_date' => '2026-06-30']);
+        $payload['lines'][1]['start_date'] = '2026-06-06';
+        $payload['lines'][1]['end_date'] = '2026-06-20';
+        $this->post(route('equipment.contracts.store'), $payload)->assertSessionHasNoErrors();
+        $contract = EquipmentRentalContract::firstOrFail();
+        [$a, $b] = [$contract->lines()->orderBy('id')->first(), $contract->lines()->orderBy('id')->skip(1)->first()];
+
+        // The line that began and ends with the contract follows; the one with its own dates keeps them.
+        $this->put(route('equipment.contracts.update', $contract), ['start_date' => '2026-06-03', 'end_date' => '2026-07-15', 'site' => 'موقع جديد'])->assertSessionHasNoErrors();
+        $this->assertSame(['2026-06-03', '2026-07-15', 'موقع جديد'], [$a->fresh()->start_date->toDateString(), $a->fresh()->end_date->toDateString(), $a->fresh()->site]);
+        $this->assertSame(['2026-06-06', '2026-06-20'], [$b->fresh()->start_date->toDateString(), $b->fresh()->end_date->toDateString()]);
+
+        $this->post(route('equipment.contracts.bill', $contract), ['period_from' => '2026-06-06', 'period_to' => '2026-06-10'])->assertSessionHasNoErrors();
+        $this->put(route('equipment.contracts.update', $contract), ['start_date' => '2026-06-08', 'end_date' => '2026-07-15'])->assertSessionHasErrors('start_date');
+        $this->put(route('equipment.contracts.update', $contract), ['start_date' => '2026-06-03', 'end_date' => '2026-06-09'])->assertSessionHasErrors('end_date');
+        $this->put(route('equipment.contracts.update', $contract), ['start_date' => '2026-06-03', 'end_date' => '2026-07-31'])->assertSessionHasNoErrors();
+
+        // An old single-equipment contract: its start date is editable too.
+        $crane = Equipment::create(['code' => 'CR-9', 'name' => 'رافعة', 'meter_type' => 'hours', 'status' => 'available']);
+        $old = EquipmentRental::create(['number' => 'ER-OLD2', 'type' => 'customer', 'equipment_id' => $crane->id, 'customer_id' => $this->customer->id,
+            'billing_basis' => 'daily', 'rate' => 10, 'tax_rate' => 15, 'start_date' => '2026-06-01', 'status' => 'active']);
+        $this->put(route('equipment.rentals.update', $old), ['rate' => 10, 'start_date' => '2026-05-25', 'end_date' => '2026-08-01'])->assertSessionHasNoErrors();
+        $this->assertSame(['2026-05-25', '2026-08-01'], [$old->fresh()->start_date->toDateString(), $old->fresh()->end_date->toDateString()]);
+        $this->post(route('equipment.rentals.bill', $old), ['period_from' => '2026-06-01', 'period_to' => '2026-06-10']);
+        $this->put(route('equipment.rentals.update', $old), ['rate' => 10, 'start_date' => '2026-06-05'])->assertSessionHasErrors('start_date');
+        $this->put(route('equipment.rentals.update', $old), ['rate' => 10])->assertSessionHasNoErrors();
+    }
+
     public function test_billing_needs_the_bill_right_and_other_companies_cannot_see_a_contract(): void
     {
         $this->post(route('equipment.contracts.store'), $this->payload());

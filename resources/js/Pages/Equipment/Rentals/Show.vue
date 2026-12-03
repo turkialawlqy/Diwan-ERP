@@ -3,7 +3,7 @@ import { useI18n } from 'vue-i18n';
 import DatePicker from '@/Components/UI/DatePicker.vue';
 import { ref } from 'vue';
 import axios from 'axios';
-import { Head, Link, useForm } from '@inertiajs/vue3';
+import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/UI/PageHeader.vue';
 import Dialog from '@/Components/UI/Dialog.vue';
@@ -31,9 +31,11 @@ const loadPreview = async () => {
 const openBill = () => { billForm.clearErrors(); billForm.quantity = ''; billOpen.value = true; loadPreview(); };
 const bill = () => billForm.post(route('equipment.rentals.bill', r.id), { preserveScroll: true, onSuccess: () => { billOpen.value = false; } });
 
+const toContract = () => { if (window.confirm(t('eq_contract.to_contract_hint'))) router.post(route('equipment.rentals.to-contract', r.id)); };
+
 // --- edit / close
 const editOpen = ref(false);
-const editForm = useForm({ rate: r.rate, min_hours_per_day: r.min_hours_per_day ?? '', end_date: r.end_date?.substring(0, 10) || '', site: r.site || '', with_operator: r.with_operator, notes: r.notes || '' });
+const editForm = useForm({ rate: r.rate, min_hours_per_day: r.min_hours_per_day ?? '', start_date: r.start_date?.substring(0, 10) || '', end_date: r.end_date?.substring(0, 10) || '', site: r.site || '', with_operator: r.with_operator, notes: r.notes || '' });
 const saveEdit = () => editForm.put(route('equipment.rentals.update', r.id), { preserveScroll: true, onSuccess: () => { editOpen.value = false; } });
 const closeOpen = ref(false);
 const closeForm = useForm({ end_date: r.end_date?.substring(0, 10) || today() });
@@ -46,6 +48,7 @@ const close = () => closeForm.post(route('equipment.rentals.close', r.id), { pre
         <PageHeader :title="$t('eq2_equipment_rentals_show.contract_n', { n0: r.number })" :subtitle="isCustomer ? $t('eq2_equipment_rentals_show.rental_to_n', { n0: r.customer?.name }) : $t('eq2_equipment_rentals_show.operation_on_project_n_n', { n0: r.project?.code, n1: r.project?.name })" :crumbs="[{ label: $t('eq2_equipment_rentals_show.rental_contracts'), href: route('equipment.rentals.index') }, { label: r.number }]">
             <template #actions>
                 <button v-if="$can('equipment.rentals.bill')" @click="openBill" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">{{ isCustomer ? $t('eq2_equipment_rentals_show.issue_an_invoice_for_a_period') : $t('eq2_equipment_rentals_show.charge_a_period_to_the_project') }}</button>
+                <button v-if="$can('equipment.rentals.create') && r.status === 'active' && !r.contract" @click="toContract" class="px-4 py-2 rounded-xl border border-indigo-200 text-indigo-700 text-xs font-bold">{{ $t('eq_contract.to_contract') }}</button>
                 <button v-if="$can('equipment.rentals.edit')" @click="editOpen = true" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{{ $t('eq2_equipment_rentals_show.edit') }}</button>
                 <button v-if="$can('equipment.rentals.edit') && r.status === 'active'" @click="closeOpen = true" class="px-4 py-2 rounded-xl border border-rose-200 text-rose-600 text-xs font-bold">{{ $t('eq2_equipment_rentals_show.end_the_contract') }}</button>
             </template>
@@ -128,6 +131,7 @@ const close = () => closeForm.post(route('equipment.rentals.close', r.id), { pre
             <div class="grid grid-cols-2 gap-3 text-xs">
                 <Field :label="$t('eq2_equipment_rentals_show.price_per_n', { n0: unit })" :error="editForm.errors.rate" :hint="$t('eq2_equipment_rentals_show.applies_to_periods_not_yet_bille')"><input v-model.number="editForm.rate" type="text" inputmode="decimal" data-num min="0" step="0.01" class="w-full rounded-xl border-slate-200 text-xs" /></Field>
                 <Field v-if="r.billing_basis === 'hourly'" :label="$t('eq2_equipment_rentals_show.minimum_hours_day')" :error="editForm.errors.min_hours_per_day"><input v-model.number="editForm.min_hours_per_day" type="text" inputmode="decimal" data-num min="0" max="24" class="w-full rounded-xl border-slate-200 text-xs" /></Field>
+                <Field :label="$t('eq2_equipment_rentals_index.start_date')" :error="editForm.errors.start_date"><DatePicker v-model="editForm.start_date" class="w-full rounded-xl border-slate-200 text-xs" /></Field>
                 <Field :label="$t('eq2_equipment_rentals_show.end_date')" :error="editForm.errors.end_date"><DatePicker v-model="editForm.end_date" class="w-full rounded-xl border-slate-200 text-xs" /></Field>
                 <Field :label="$t('eq2_equipment_rentals_show.location')"><input v-model="editForm.site" class="w-full rounded-xl border-slate-200 text-xs" /></Field>
                 <label class="col-span-2 flex items-center gap-2 font-bold"><input v-model="editForm.with_operator" type="checkbox" class="rounded border-slate-300" /> {{ $t('eq2_equipment_rentals_show.with_operator') }}</label>

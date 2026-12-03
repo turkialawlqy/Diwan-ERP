@@ -1037,5 +1037,8 @@
     "تمت إضافة المعدة إلى العقد": "The equipment was added to the contract",
     "العقد منتهٍ؛ لا يمكن إضافة معدة إليه.": "The contract has ended; equipment cannot be added to it.",
     "المعدة مضافة إلى هذا العقد مسبقاً.": "The equipment is already on this contract.",
-    "لا يوجد بند قابل للفوترة في هذه الفترة (خارج مدة البنود أو فوترت سابقاً أو بلا كمية؛ أدخل القراءات اليومية للبنود بالساعة).": "Nothing to bill in this period (outside the lines' dates, already billed, or no quantity; enter the daily readings of hourly lines)."
+    "لا يوجد بند قابل للفوترة في هذه الفترة (خارج مدة البنود أو فوترت سابقاً أو بلا كمية؛ أدخل القراءات اليومية للبنود بالساعة).": "Nothing to bill in this period (outside the lines' dates, already billed, or no quantity; enter the daily readings of hourly lines).",
+    "العقد منتهٍ؛ لا يمكن إضافة معدات إليه.": "The contract has ended; equipment cannot be added to it.",
+    "العقد منتهٍ؛ حدد تاريخ نهايته.": "The contract has ended; set its end date.",
+    "نهاية العقد قبل بدايته.": "The contract ends before it starts."
 }

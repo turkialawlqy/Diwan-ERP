@@ -79,18 +79,29 @@ class RentalController extends Controller
 
     public function update(Request $request, EquipmentRental $rental)
     {
+        $request->merge(['start_date' => $request->input('start_date', $rental->start_date->toDateString())]);
         $data = $request->validate([
             'rate' => 'required|numeric|min:0',
             'min_hours_per_day' => 'nullable|numeric|min:0|max:24',
-            'end_date' => 'nullable|date|after_or_equal:'.$rental->start_date->toDateString(),
+            'start_date' => 'required|date',
+            'end_date' => 'nullable|date|after_or_equal:start_date',
             'site' => 'nullable|string|max:191',
             'with_operator' => 'boolean',
             'notes' => 'nullable|string|max:2000',
         ]);
         $data['min_hours_per_day'] = ($data['min_hours_per_day'] ?? '') === '' ? null : $data['min_hours_per_day'];
+        app(RentalContracts::class)->assertDatesFit($rental, Carbon::parse($data['start_date'])->startOfDay(), ($data['end_date'] ?? null) ? Carbon::parse($data['end_date'])->startOfDay() : null);
         $rental->update($data);
 
         return back()->with('success', 'تم تحديث العقد');
+    }
+
+    /** A contract of one equipment becomes a group contract, so that more equipment can be added to it. */
+    public function toContract(EquipmentRental $rental, RentalContracts $contracts)
+    {
+        $contract = $contracts->wrap($rental);
+
+        return redirect()->route('equipment.contracts.show', $contract)->with('success', "تم تحويل العقد إلى عقد معدات {$contract->number}؛ أضف المعدات من هذه الصفحة");
     }
 
     public function close(Request $request, EquipmentRental $rental)

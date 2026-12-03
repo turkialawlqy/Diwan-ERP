@@ -51,6 +51,12 @@ const suggestRate = () => {
 const openAdd = () => { addForm.defaults(blank()).reset(); addForm.clearErrors(); addOpen.value = true; };
 const add = () => addForm.post(route('equipment.contracts.lines.store', c.value.id), { preserveScroll: true, onSuccess: () => { addOpen.value = false; } });
 
+// --- edit the contract (dates, site, notes)
+const editOpen = ref(false);
+const editForm = useForm({ start_date: c.value.start_date?.substring(0, 10) || '', end_date: c.value.end_date?.substring(0, 10) || '', site: c.value.site || '', notes: c.value.notes || '' });
+const openEdit = () => { editForm.start_date = c.value.start_date?.substring(0, 10) || ''; editForm.end_date = c.value.end_date?.substring(0, 10) || ''; editForm.site = c.value.site || ''; editForm.notes = c.value.notes || ''; editForm.clearErrors(); editOpen.value = true; };
+const saveEdit = () => editForm.put(route('equipment.contracts.update', c.value.id), { preserveScroll: true, onSuccess: () => { editOpen.value = false; } });
+
 // --- end the contract
 const closeOpen = ref(false);
 const closeForm = useForm({ end_date: c.value.end_date?.substring(0, 10) || today() });
@@ -64,6 +70,7 @@ const close = () => closeForm.post(route('equipment.contracts.close', c.value.id
             <template #actions>
                 <button v-if="$can('equipment.rentals.bill') && isActive" @click="openBill" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">{{ isCustomer ? $t('eq_contract.bill_contract') : $t('eq_contract.charge_contract') }}</button>
                 <button v-if="$can('equipment.rentals.create') && isActive" @click="openAdd" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{{ $t('eq_contract.add_equipment') }}</button>
+                <button v-if="$can('equipment.rentals.edit')" @click="openEdit" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{{ $t('eq2_equipment_rentals_show.edit') }}</button>
                 <button v-if="$can('equipment.rentals.edit') && isActive" @click="closeOpen = true" class="px-4 py-2 rounded-xl border border-rose-200 text-rose-600 text-xs font-bold">{{ $t('eq2_equipment_rentals_show.end_the_contract') }}</button>
             </template>
         </PageHeader>
@@ -151,6 +158,20 @@ const close = () => closeForm.post(route('equipment.contracts.close', c.value.id
             <template #footer>
                 <button type="button" @click="addOpen = false" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{{ $t('eq2_equipment_rentals_show.cancel') }}</button>
                 <button type="button" @click="add" :disabled="addForm.processing" class="px-5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold disabled:opacity-50">{{ $t('eq2_equipment_rentals_show.save') }}</button>
+            </template>
+        </Dialog>
+
+        <Dialog :show="editOpen" :title="$t('eq2_equipment_rentals_show.edit_the_contract')" size="md" @close="editOpen = false">
+            <div class="grid grid-cols-2 gap-3 text-xs">
+                <Field :label="$t('eq2_equipment_rentals_index.start_date')" :error="editForm.errors.start_date"><DatePicker v-model="editForm.start_date" :class="input" /></Field>
+                <Field :label="$t('eq2_equipment_rentals_index.end_date_optional')" :error="editForm.errors.end_date"><DatePicker v-model="editForm.end_date" :class="input" /></Field>
+                <Field :label="$t('eq2_equipment_rentals_index.work_site')" class="col-span-2"><input v-model="editForm.site" :class="input" /></Field>
+                <Field :label="$t('eq2_equipment_rentals_index.notes')" class="col-span-2"><textarea v-model="editForm.notes" rows="2" :class="input"></textarea></Field>
+                <p class="col-span-2 text-slate-500">{{ $t('eq_contract.edit_hint') }}</p>
+            </div>
+            <template #footer>
+                <button type="button" @click="editOpen = false" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{{ $t('eq2_equipment_rentals_show.cancel') }}</button>
+                <button type="button" @click="saveEdit" :disabled="editForm.processing" class="px-5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold disabled:opacity-50">{{ $t('eq2_equipment_rentals_show.save') }}</button>
             </template>
         </Dialog>
 

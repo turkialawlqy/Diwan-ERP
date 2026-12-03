@@ -8851,6 +8851,9 @@
         "close_hint": "All equipment on the contract is ended and becomes available.",
         "skip_outside": "Outside the line's dates",
         "skip_billed": "Already billed",
-        "skip_empty": "No quantity (enter the readings)"
+        "skip_empty": "No quantity (enter the readings)",
+        "to_contract": "Convert to an equipment contract (to add equipment)",
+        "to_contract_hint": "This contract will become the first line of a new equipment contract that more equipment can be added to. Its billing and readings stay as they are. Continue?",
+        "edit_hint": "Lines that start or end on the contract's dates follow the change; lines with their own dates keep them. A period that was already billed cannot be crossed."
     }
 }

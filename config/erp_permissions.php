@@ -538,6 +538,8 @@ return [
         'equipment.contracts.preview' => 'equipment.rentals.bill',
         'equipment.contracts.bill' => 'equipment.rentals.bill',
         'equipment.contracts.close' => 'equipment.rentals.edit',
+        'equipment.contracts.update' => 'equipment.rentals.edit',
+        'equipment.rentals.to-contract' => 'equipment.rentals.create',
         'equipment.contracts.lines.store' => 'equipment.rentals.create',
         'equipment.supplier.preview' => 'equipment.rentals.bill',
         'equipment.supplier.bill' => 'equipment.rentals.bill',

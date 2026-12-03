@@ -93,6 +93,19 @@ class ContractController extends Controller
             : 'تم تحميل '.number_format(collect($result['billings'])->sum('amount'), 2).' على المشروع');
     }
 
+    public function update(Request $request, EquipmentRentalContract $contract, RentalContracts $contracts)
+    {
+        $data = $request->validate([
+            'start_date' => 'required|date',
+            'end_date' => 'nullable|date|after_or_equal:start_date',
+            'site' => 'nullable|string|max:191',
+            'notes' => 'nullable|string|max:2000',
+        ], [], $this->attributes());
+        $contracts->update($contract, $data);
+
+        return back()->with('success', 'تم تحديث العقد');
+    }
+
     public function close(Request $request, EquipmentRentalContract $contract, RentalContracts $contracts)
     {
         $data = $request->validate(['end_date' => 'required|date|after_or_equal:'.$contract->start_date->toDateString()]);
