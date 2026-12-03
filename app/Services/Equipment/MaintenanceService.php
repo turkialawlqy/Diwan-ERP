@@ -68,7 +68,7 @@ class MaintenanceService
             throw ValidationException::withMessages(['items' => 'لا يمكن الصرف على أمر صيانة مكتمل.']);
         }
 
-        return DB::transaction(function () use ($order, $lines, $warehouseId, $date) {
+        return DB::transaction(function () use ($order, $lines, $warehouseId, $date, $costCenterId, $accountId) {
             $equipment = $order->equipment;
             $warehouseId = $this->documentStock->warehouse($warehouseId ?? $order->warehouse_id);
             $date ??= now()->toDateString();

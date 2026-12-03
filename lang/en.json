@@ -1025,5 +1025,9 @@
     "بلغت الحد الأقصى من الفروع (98).": "You have reached the maximum number of branches (98).",
     "فُصل الفرع: لم يعد رمزه مقبولًا.": "The branch was cut off: its token is no longer accepted.",
     "رمز الاتصال غير صالح. انسخه كاملًا من المكتب الرئيسي.": "The connection code is not valid. Copy it whole from the head office.",
-    "فُصل هذا الخادم عن المزامنة. بياناته باقية كما هي.": "This server was unlinked from synchronisation. Its data stays as it is."
+    "فُصل هذا الخادم عن المزامنة. بياناته باقية كما هي.": "This server was unlinked from synchronisation. Its data stays as it is.",
+    "مركز التكلفة": "Cost center",
+    "الحساب": "Account",
+    "اختر حساب مصروف فرعياً (غير رئيسي).": "Pick a detail expense account (not a parent account).",
+    "اختر مستودع الصرف.": "Pick the issue warehouse."
 }

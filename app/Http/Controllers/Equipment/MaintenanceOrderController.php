@@ -14,6 +14,7 @@ use App\Models\Warehouse;
 use App\Services\Equipment\MaintenanceService;
 use App\Services\Equipment\MaintenanceTracker;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 
 class MaintenanceOrderController extends Controller
@@ -33,8 +34,10 @@ class MaintenanceOrderController extends Controller
         return Inertia::render('Equipment/Maintenance/Index', [
             'orders' => $orders,
             'filters' => $request->only('status', 'q', 'equipment'),
-            'equipment' => Equipment::where('status', '!=', 'out_of_service')->orderBy('code')->get(['id', 'code', 'name', 'meter_type', 'current_hours', 'current_km']),
+            'equipment' => Equipment::where('status', '!=', 'out_of_service')->orderBy('code')->get(['id', 'code', 'name', 'meter_type', 'current_hours', 'current_km', 'cost_center_id']),
             'warehouses' => Warehouse::where('is_active', true)->get(['id', 'name_ar']),
+            'costCenters' => CostCenter::where('is_active', true)->orderBy('code')->get(['id', 'code', 'name_ar']),
+            'expenseAccounts' => Account::where('type', 'expense')->where('is_parent', false)->orderBy('code')->get(['id', 'code', 'name_ar']),
             'prefill' => $request->filled('equipment_id') ? $request->integer('equipment_id') : null,
         ]);
     }
@@ -89,7 +92,19 @@ class MaintenanceOrderController extends Controller
             'schedule_ids' => 'array',
             'schedule_ids.*' => 'integer',
             'notes' => 'nullable|string|max:2000',
-        ], [], ['equipment_id' => 'المعدة', 'date' => 'التاريخ']);
+            // Parts can be issued in the same step (storekeeper right needed).
+            'cost_center_id' => 'nullable|tenant_exists:cost_centers,id',
+            'account_id' => 'nullable|tenant_exists:accounts,id',
+            'lines' => 'nullable|array',
+            'lines.*.product_id' => 'required|tenant_exists:products,id',
+            'lines.*.quantity' => 'required|numeric|min:0.001',
+        ], [], ['equipment_id' => 'المعدة', 'date' => 'التاريخ', 'cost_center_id' => 'مركز التكلفة', 'account_id' => 'الحساب', 'lines.*.quantity' => 'الكمية', 'lines.*.product_id' => 'الصنف']);
+        $lines = collect($data['lines'] ?? [])->filter(fn ($l) => ! empty($l['product_id']))->values()->all();
+        if ($lines) {
+            $user = $request->user();
+            abort_unless($user && ($user->isCompanyOwner() || $user->can('equipment.maintenance.issue')), 403);
+            abort_unless($data['warehouse_id'] ?? null, 422, 'اختر مستودع الصرف.');
+        }
         $equipment = Equipment::findOrFail($data['equipment_id']);
         if (! array_key_exists('schedule_ids', $data) && $data['type'] === 'preventive') {
             $data['schedule_ids'] = $equipment->schedules()->whereIn('alert_state', ['due_soon', 'overdue'])->pluck('id')->all();
@@ -99,9 +114,18 @@ class MaintenanceOrderController extends Controller
                 unset($data[$k]);
             }
         }
-        $order = $service->open($equipment, $data);
+        // The order and its first issue stand or fall together (short stock leaves no empty order behind).
+        $order = DB::transaction(function () use ($service, $equipment, $data, $lines) {
+            $order = $service->open($equipment, $data);
+            if ($lines) {
+                $service->issue($order->refresh(), $lines, (int) $data['warehouse_id'], $data['date'],
+                    ($data['cost_center_id'] ?? null) ? (int) $data['cost_center_id'] : null, ($data['account_id'] ?? null) ? (int) $data['account_id'] : null);
+            }
 
-        return redirect()->route('equipment.maintenance.show', $order)->with('success', "تم فتح أمر الصيانة {$order->number}");
+            return $order;
+        });
+
+        return redirect()->route('equipment.maintenance.show', $order)->with('success', "تم فتح أمر الصيانة {$order->number}".($lines ? ' وصرف الأصناف' : ''));
     }
 
     public function show(MaintenanceOrder $order)

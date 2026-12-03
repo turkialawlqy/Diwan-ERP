@@ -5618,7 +5618,8 @@
         "work_fault_description": "Work / fault description",
         "equipment_2": "Equipment",
         "preventive": "Preventive",
-        "current_n": "Current {n0}"
+        "current_n": "Current {n0}",
+        "parts_to_issue": "Parts to issue with the order (optional)"
     },
     "eq2_equipment_maintenance_show": {
         "equipment_card": "Equipment card",
