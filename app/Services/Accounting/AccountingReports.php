@@ -7,6 +7,7 @@ use App\Models\AssetCategory;
 use App\Models\BankAccount;
 use App\Models\Branch;
 use App\Models\Company;
+use App\Models\CostCenter;
 use App\Models\Customer;
 use App\Models\JournalEntry;
 use App\Models\Supplier;
@@ -15,6 +16,7 @@ use App\Services\ActiveBranch;
 use App\Services\Tax\TaxProfile;
 use App\Services\TenantManager;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -436,6 +438,72 @@ class AccountingReports
      *
      * @param  int[]  $accountIds
      */
+    /**
+     * Statement of a cost centre across every account booked on it (with its sub-centres by default): what was debited
+     * and credited, per account and line by line, so that the centre's cost (a machine, a project, a site) is read
+     * without picking each account. The balance is the running debit minus credit.
+     *
+     * @return array{center: array, opening: float, period_debit: float, period_credit: float, closing: float, accounts: array, lines: LengthAwarePaginator}
+     */
+    public function costCenterStatement(CostCenter $center, Carbon $from, Carbon $to, int $perPage = 50, bool $withChildren = true): array
+    {
+        $ids = [$center->id];
+        if ($withChildren) {
+            $children = CostCenter::query()->get(['id', 'parent_id'])->groupBy('parent_id');
+            for ($i = 0; $i < count($ids); $i++) {
+                foreach ($children->get($ids[$i], []) as $child) {
+                    $ids[] = $child->id;
+                }
+            }
+        }
+
+        $lines = fn () => DB::table('journal_entry_lines as l')
+            ->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
+            ->where('l.company_id', $this->companyId())
+            ->whereIn('l.cost_center_id', $ids)
+            ->whereIn('e.status', self::STATUSES)
+            ->when($this->branchIds(), fn ($q, $branches) => $q->whereIn('e.branch_id', $branches));
+        $inPeriod = fn () => $lines()->whereBetween('l.date', [$from->toDateString(), $to->toDateString().' 23:59:59']);
+
+        $opening = $lines()->where('l.date', '<', $from->toDateString())->selectRaw('COALESCE(SUM(l.debit),0) - COALESCE(SUM(l.credit),0) as net')->value('net');
+        $totals = $inPeriod()->selectRaw('COALESCE(SUM(l.debit),0) as debit, COALESCE(SUM(l.credit),0) as credit')->first();
+
+        $accounts = $inPeriod()->join('accounts as a', 'a.id', '=', 'l.account_id')->groupBy('a.id', 'a.code', 'a.name_ar')->orderBy('a.code')
+            ->selectRaw('a.id, a.code, a.name_ar, SUM(l.debit) as debit, SUM(l.credit) as credit')->get()
+            ->map(fn ($r) => ['id' => $r->id, 'code' => $r->code, 'name_ar' => $r->name_ar, 'debit' => round((float) $r->debit, 2), 'credit' => round((float) $r->credit, 2),
+                'net' => round((float) $r->debit - (float) $r->credit, 2)])->all();
+
+        $page = $inPeriod()->join('accounts as a', 'a.id', '=', 'l.account_id')->orderBy('l.date')->orderBy('l.id')
+            ->select('l.id', 'l.date', 'l.debit', 'l.credit', 'l.description', 'l.journal_entry_id', 'l.account_id', 'a.code as account_code', 'a.name_ar as account_name',
+                'e.entry_number', 'e.reference', 'e.description as entry_description', 'e.source_type', 'e.source_id')
+            ->paginate($perPage)->withQueryString();
+
+        // The running balance carries the lines of the earlier pages.
+        $before = 0.0;
+        if ($page->currentPage() > 1 && $page->count()) {
+            $first = $page->first();
+            $prior = $inPeriod()->where(fn ($q) => $q->where('l.date', '<', $first->date)->orWhere(fn ($q) => $q->where('l.date', $first->date)->where('l.id', '<', $first->id)))
+                ->selectRaw('COALESCE(SUM(l.debit),0) - COALESCE(SUM(l.credit),0) as net')->value('net');
+            $before = (float) $prior;
+        }
+        $running = (float) $opening + $before;
+        $page->getCollection()->transform(function ($line) use (&$running) {
+            $running += (float) $line->debit - (float) $line->credit;
+            $line->balance = round($running, 2);
+
+            return $line;
+        });
+
+        $debit = round((float) $totals->debit, 2);
+        $credit = round((float) $totals->credit, 2);
+
+        return [
+            'center' => ['id' => $center->id, 'code' => $center->code, 'name_ar' => $center->name_ar, 'with_children' => $withChildren, 'centers' => count($ids)],
+            'opening' => round((float) $opening, 2), 'period_debit' => $debit, 'period_credit' => $credit, 'closing' => round((float) $opening + $debit - $credit, 2),
+            'accounts' => $accounts, 'lines' => $page,
+        ];
+    }
+
     public function consolidated(array $accountIds, Carbon $from, Carbon $to, int $perPage = 100, ?int $costCenterId = null): array
     {
         $leafIds = $this->leafIdsUnder($accountIds);

@@ -4,6 +4,7 @@ namespace App\Services\Reports;
 
 use App\Models\Account;
 use App\Models\Budget;
+use App\Models\CostCenter;
 use App\Models\CustomerPayment;
 use App\Models\Expense;
 use App\Models\FiscalYear;
@@ -45,6 +46,7 @@ class ReportCatalog
         'withholding' => 'accounting.vat_return.export',
         'ledger' => 'accounting.ledger.export',
         'consolidated-statement' => 'accounting.ledger.export',
+        'cost-center-statement' => 'accounting.ledger.export',
         // Control reports (AccountingControls).
         'controls-exceptions' => 'accounting.controls.export',
         'party-reconciliation' => 'accounting.controls.export',
@@ -97,6 +99,7 @@ class ReportCatalog
             'withholding' => $this->withholding($request),
             'ledger' => $this->ledger($request),
             'consolidated-statement' => $this->consolidatedStatement($request),
+            'cost-center-statement' => $this->costCenterStatement($request),
             'controls-exceptions' => $this->controlExceptions(),
             'party-reconciliation' => $this->controlReconciliation(),
             'customer-balances' => $this->controlBalances($request, 'customer'),
@@ -606,6 +609,31 @@ class ReportCatalog
 
         return $this->table('كشف حساب مجمع', $this->period($from, $to), [
             ['date', 'التاريخ'], ['account', 'الحساب'], ['entry', 'القيد'], ['description', 'البيان'], ['source', 'المستند المصدر'], ['debit', 'مدين', 'money'], ['credit', 'دائن', 'money'], ['balance', 'الرصيد', 'money'],
+        ], $rows, [...($summary ? range(0, $summary - 1) : []), count($rows) - 1]);
+    }
+
+    protected function costCenterStatement(Request $request): array
+    {
+        $request->validate(['cost_center_id' => 'required|tenant_exists:cost_centers,id', 'children' => 'nullable|boolean']);
+        [$from, $to] = $this->range($request);
+        $center = CostCenter::findOrFail($request->integer('cost_center_id'));
+        $statement = $this->reports->costCenterStatement($center, $from, $to, 20000, $request->boolean('children', true));
+        $sources = app(SourceDocument::class);
+
+        $rows = [];
+        foreach ($statement['accounts'] as $a) {
+            $rows[] = ['date' => '', 'account' => $a['code'].' - '.$a['name_ar'], 'entry' => 'ملخص الحساب', 'description' => '', 'source' => '', 'debit' => $a['debit'], 'credit' => $a['credit'], 'balance' => $a['net']];
+        }
+        $summary = count($rows);
+        $rows[] = ['date' => '', 'account' => '', 'entry' => 'رصيد أول المدة', 'description' => '', 'source' => '', 'debit' => null, 'credit' => null, 'balance' => $statement['opening']];
+        foreach ($statement['lines']->items() as $l) {
+            $rows[] = ['date' => $l->date, 'account' => $l->account_code.' - '.$l->account_name, 'entry' => $l->entry_number, 'description' => trim(($l->description ?: $l->entry_description).($l->reference ? ' · '.$l->reference : '')),
+                'source' => $sources->describe($l->source_type, $l->source_id)['label'] ?? '', 'debit' => $l->debit ?: null, 'credit' => $l->credit ?: null, 'balance' => $l->balance];
+        }
+        $rows[] = ['date' => '', 'account' => '', 'entry' => 'الإجمالي', 'description' => '', 'source' => '', 'debit' => $statement['period_debit'], 'credit' => $statement['period_credit'], 'balance' => $statement['closing']];
+
+        return $this->table('كشف مركز التكلفة: '.$center->code.' - '.$center->name_ar, $this->period($from, $to), [
+            ['date', 'التاريخ'], ['account', 'الحساب'], ['entry', 'القيد'], ['description', 'البيان'], ['source', 'المستند المصدر'], ['debit', 'مدين', 'money'], ['credit', 'دائن', 'money'], ['balance', 'الصافي (مدين − دائن)', 'money'],
         ], $rows, [...($summary ? range(0, $summary - 1) : []), count($rows) - 1]);
     }
 

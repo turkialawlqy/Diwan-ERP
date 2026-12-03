@@ -11,6 +11,7 @@ use App\Models\Invoice;
 use App\Models\Warehouse;
 use App\Services\Accounting\AccountingSetupService;
 use App\Services\Accounting\AccountMap;
+use App\Services\Documents\TemplateData;
 use App\Services\Equipment\EquipmentReports;
 use App\Services\TenantManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -119,6 +120,15 @@ class EquipmentInvoiceLineTest extends TestCase
         $this->get(route('sales.invoices.create'))->assertInertia(fn ($p) => $p->where('equipment', null));
         $this->post(route('sales.invoices.store'), $this->payload([$this->rent('2026-05-01', '2026-05-10')]))->assertForbidden();
         $this->assertSame(0, Invoice::count());
+    }
+
+    public function test_the_unit_column_of_a_template_shows_the_billing_basis_of_a_rent_line(): void
+    {
+        $service = ['item_name' => 'خدمة نقل', 'quantity' => 1, 'unit_price' => 100, 'tax_rate' => 15];
+        $this->post(route('sales.invoices.store'), $this->payload([$service, $this->rent('2026-05-01', '2026-05-10')]))->assertSessionHasNoErrors();
+
+        $items = app(TemplateData::class)->build(Invoice::firstOrFail())['items'];
+        $this->assertSame(['', 'يوم'], array_column($items, 'unit'));
     }
 
     public function test_such_an_invoice_is_corrected_with_a_note_not_edited(): void
