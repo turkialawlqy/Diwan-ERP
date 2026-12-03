@@ -22,7 +22,7 @@ const input = 'w-full rounded-xl border-slate-200 text-xs';
 
 // --- bill a period for every line
 const billOpen = ref(false);
-const billForm = useForm({ period_from: props.suggest.from, period_to: props.suggest.to, date: '' });
+const billForm = useForm({ period_from: props.suggest.from, period_to: props.suggest.to, date: '', quantities: {} });
 const preview = ref(null);
 const loadPreview = async () => {
     preview.value = null;
@@ -30,10 +30,23 @@ const loadPreview = async () => {
     try {
         const { data } = await axios.get(route('equipment.contracts.preview', c.value.id), { params: { period_from: billForm.period_from, period_to: billForm.period_to } });
         preview.value = data;
+        // Each line starts at what its daily readings give; the biller can raise or lower it (or enter one where there are no readings).
+        billForm.quantities = Object.fromEntries(data.lines.filter(editable).map((l) => [l.rental_id, l.quantity || '']));
     } catch (e) { preview.value = { error: e.response?.data?.message || t('eq2_equipment_rentals_show.could_not_calculate') }; }
 };
 const openBill = () => { billForm.clearErrors(); billOpen.value = true; loadPreview(); };
-const billable = computed(() => (preview.value?.lines || []).some((l) => !l.skipped));
+const editable = (l) => !['outside', 'billed'].includes(l.skipped);
+const rowQty = (l) => Number(billForm.quantities[l.rental_id]) || 0;
+const rowAmount = (l) => Math.round(rowQty(l) * Number(l.rate) * 100) / 100;
+const rowTax = (l) => Math.round(rowAmount(l) * Number(l.tax_rate || 0)) / 100;
+const lines = computed(() => preview.value?.lines || []);
+const totals = computed(() => {
+    const amount = lines.value.filter(editable).reduce((s, l) => s + rowAmount(l), 0);
+    const tax = lines.value.filter(editable).reduce((s, l) => s + rowTax(l), 0);
+    return { amount, tax, total: amount + tax };
+});
+const changed = (l) => editable(l) && rowQty(l) !== Number(l.calculated || 0);
+const billable = computed(() => lines.value.some((l) => editable(l) && rowQty(l) > 0));
 const bill = () => billForm.post(route('equipment.contracts.bill', c.value.id), { preserveScroll: true, onSuccess: () => { billOpen.value = false; } });
 const reason = (l) => t(`eq_contract.skip_${l.skipped}`);
 
@@ -125,16 +138,26 @@ const close = () => closeForm.post(route('equipment.contracts.close', c.value.id
                     <p v-if="preview.error" class="text-rose-600">{{ preview.error }}</p>
                     <template v-else>
                         <table class="w-full">
-                            <thead class="text-slate-400"><tr><th class="py-1 text-start">{{ $t('eq2_equipment_rentals_index.equipment') }}</th><th class="py-1 text-start">{{ $t('eq2_equipment_rentals_show.quantity') }}</th><th class="py-1 text-start">{{ $t('eq2_equipment_rentals_show.amount') }}</th></tr></thead>
+                            <thead class="text-slate-400"><tr><th class="py-1 text-start">{{ $t('eq2_equipment_rentals_index.equipment') }}</th><th class="py-1 text-start">{{ $t('eq2_equipment_rentals_show.quantity') }}</th><th class="py-1 text-start">{{ $t('eq2_equipment_rentals_index.price') }}</th><th class="py-1 text-start">{{ $t('eq2_equipment_rentals_show.amount') }}</th></tr></thead>
                             <tbody>
-                                <tr v-for="l in preview.lines" :key="l.rental_id" :class="['border-t border-slate-200', l.skipped ? 'text-slate-400' : '']">
+                                <tr v-for="l in preview.lines" :key="l.rental_id" :class="['border-t border-slate-200', editable(l) ? '' : 'text-slate-400']">
                                     <td class="py-1.5">{{ l.equipment.code }} — {{ l.equipment.name }}</td>
-                                    <td class="py-1.5 font-mono">{{ l.skipped ? '—' : `${l.quantity} ${basisLabel[l.basis]}` }}</td>
-                                    <td class="py-1.5 font-mono">{{ l.skipped ? reason(l) : money(l.amount) }}</td>
+                                    <td class="py-1.5">
+                                        <div v-if="editable(l)" class="flex items-center gap-1">
+                                            <input v-model.number="billForm.quantities[l.rental_id]" type="text" inputmode="decimal" data-num data-bill-qty :aria-label="$t('eq2_equipment_rentals_show.quantity')" :class="['w-24 rounded-lg text-xs font-mono', changed(l) ? 'border-amber-400 bg-amber-50' : 'border-slate-200']" />
+                                            <span class="text-slate-500">{{ basisLabel[l.basis] }}</span>
+                                        </div>
+                                        <span v-else>—</span>
+                                        <div v-if="editable(l) && l.basis === 'hourly'" class="text-[10px] text-slate-400">{{ $t('eq_contract.recorded_hours', { n: l.worked_hours ?? 0 }) }}</div>
+                                        <div v-if="changed(l)" class="text-[10px] text-amber-600">{{ $t('eq_contract.calculated_n', { n: l.calculated ?? 0 }) }}</div>
+                                    </td>
+                                    <td class="py-1.5 font-mono">{{ money(l.rate) }}</td>
+                                    <td class="py-1.5 font-mono">{{ editable(l) ? money(rowAmount(l)) : reason(l) }}</td>
                                 </tr>
                             </tbody>
                         </table>
-                        <p class="font-bold">{{ $t('eq_contract.total') }}: {{ money(preview.amount) }}<template v-if="preview.tax"> + {{ $t('eq_contract.tax') }} {{ money(preview.tax) }} = {{ money(preview.total) }}</template></p>
+                        <p class="font-bold">{{ $t('eq_contract.total') }}: {{ money(totals.amount) }}<template v-if="totals.tax"> + {{ $t('eq_contract.tax') }} {{ money(totals.tax) }} = {{ money(totals.total) }}</template></p>
+                        <p class="text-slate-400">{{ $t('eq_contract.quantity_hint') }}</p>
                     </template>
                 </div>
             </div>

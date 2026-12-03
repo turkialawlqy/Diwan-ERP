@@ -645,6 +645,7 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
         Route::post('/rentals/{rental}/close', [EQ\RentalController::class, 'close'])->name('rentals.close');
         Route::get('/rentals/{rental}/preview', [EQ\RentalController::class, 'preview'])->name('rentals.preview');
         Route::post('/rentals/{rental}/bill', [EQ\RentalController::class, 'bill'])->name('rentals.bill');
+        Route::get('/billing/quote', [EQ\RentalController::class, 'billingQuote'])->name('billing.quote');
         // One contract for a group of equipment
         Route::get('/contracts/create', [EQ\ContractController::class, 'create'])->name('contracts.create');
         Route::post('/contracts', [EQ\ContractController::class, 'store'])->name('contracts.store');

@@ -42,6 +42,8 @@ import { useI18n } from 'vue-i18n';
 const { t } = useI18n();
 
 const props = defineProps({
+    // Equipment that can be invoiced (null: module off or no right to bill rent).
+    equipment: { type: Array, default: null },
     costCenters: { type: Array, default: () => [] },
     projects: { type: Array, default: () => [] },
     dimensionPolicy: { type: Object, default: () => ({}) },
@@ -415,6 +417,35 @@ const remainingBalance = computed(() => {
     if (form.payment_status === 'paid') return 0;
     const paid = Number(form.paid_amount) || 0;
     return Math.max(0, grandTotal.value - paid);
+});
+
+// --- rent of equipment already added: a period, a quantity and a price
+const isRent = (item) => item.equipment_id !== undefined;
+const addRent = () => {
+    form.items.push({
+        product_id: null, equipment_id: '', period_from: today(), period_to: today(), billing_basis: 'daily',
+        item_name: '', description: '', quantity: 1, unit_price: 0, discount: 0, tax_rate: lineRate(), isDropdownOpen: false,
+    });
+};
+const equipmentOptions = (item) => (props.equipment || []).filter((e) => String(e.id) === String(item.equipment_id) || !form.items.some((i) => isRent(i) && String(i.equipment_id) === String(e.id)));
+const rentKey = (i) => `${i.equipment_id}|${i.billing_basis}|${i.period_from}|${i.period_to}`;
+const rentSeen = new Map();
+// Choosing the equipment, basis or period asks for the quantity (readings or days) and the card's price; both stay editable.
+watch(() => form.items.filter(isRent).map(rentKey).join(), async () => {
+    for (const item of form.items.filter(isRent)) {
+        const key = rentKey(item);
+        if (rentSeen.get(item) === key || !item.equipment_id || !item.period_from || !item.period_to || item.period_to < item.period_from) continue;
+        const priceChanged = !rentSeen.has(item) || rentSeen.get(item).split('|').slice(0, 2).join('|') !== key.split('|').slice(0, 2).join('|');
+        rentSeen.set(item, key);
+        const e = (props.equipment || []).find((x) => String(x.id) === String(item.equipment_id));
+        if (e) item.item_name = t('invc_eq.rent_of', { name: e.name, code: e.code });
+        try {
+            const { data } = await axios.get(route('equipment.billing.quote'), { params: { equipment_id: item.equipment_id, basis: item.billing_basis, period_from: item.period_from, period_to: item.period_to } });
+            item.quantity = Number(data.quantity) || 0;
+            if (priceChanged && data.rate) item.unit_price = Number(data.rate);
+            item.worked_hours = data.worked_hours;
+        } catch { /* the biller types them */ }
+    }
 });
 
 const addItem = () => {
@@ -802,7 +833,8 @@ const importLines = (lines, replace) => {
 
                                         <!-- Product Combobox with Instant Search and Create Option -->
                                         <td class="py-3 px-3 relative product-combobox-wrapper">
-                                            <div class="relative">
+                                            <SelectCreate v-if="isRent(item)" v-model="item.equipment_id" :options="equipmentOptions(item)" :label="(e) => `${e.code} — ${e.name}`" :allow-empty="false" required :placeholder="$t('invc_eq.pick_equipment')" data-rent-equipment />
+                                            <div v-else class="relative">
                                                 <input 
                                                     v-model="item.item_name"
                                                     type="text" 
@@ -819,7 +851,7 @@ const importLines = (lines, replace) => {
 
                                             <!-- Dropdown for Product Matching & Fast-Creation -->
                                             <div 
-                                                v-if="item.isDropdownOpen"
+                                                v-if="item.isDropdownOpen && !isRent(item)"
                                                 :style="productListStyle"
                                                 data-product-list
                                                 class="fixed bg-white border border-slate-200 rounded-2xl shadow-xl z-40 max-h-64 overflow-y-auto p-1.5 divide-y divide-slate-100"
@@ -863,9 +895,21 @@ const importLines = (lines, replace) => {
                                             </div>
                                         </td>
 
-                                        <!-- Item Description -->
+                                        <!-- Item Description (an equipment line shows its period) -->
                                         <td class="py-3 px-3">
+                                            <div v-if="isRent(item)" class="space-y-1.5" data-rent-period>
+                                                <div class="flex items-center gap-1.5">
+                                                    <DatePicker v-model="item.period_from" class="rounded-xl border-slate-200 text-2xs" :aria-label="$t('invc_eq.from')" />
+                                                    <DatePicker v-model="item.period_to" class="rounded-xl border-slate-200 text-2xs" :aria-label="$t('invc_eq.to')" />
+                                                </div>
+                                                <div class="flex items-center gap-1.5">
+                                                    <select v-model="item.billing_basis" class="rounded-xl border-slate-200 text-2xs" :aria-label="$t('invc_eq.basis')"><option value="hourly">{{ $t('invc_eq.hourly') }}</option><option value="daily">{{ $t('invc_eq.daily') }}</option><option value="monthly">{{ $t('invc_eq.monthly') }}</option></select>
+                                                    <span v-if="item.billing_basis === 'hourly'" class="text-3xs text-slate-400">{{ $t('invc_eq.recorded_hours', { n: item.worked_hours ?? 0 }) }}</span>
+                                                </div>
+                                                <p v-if="form.errors[`items.${idx}.equipment_id`] || form.errors[`items.${idx}.period_from`] || form.errors[`items.${idx}.period_to`]" class="text-3xs text-rose-600 font-bold">{{ form.errors[`items.${idx}.equipment_id`] || form.errors[`items.${idx}.period_from`] || form.errors[`items.${idx}.period_to`] }}</p>
+                                            </div>
                                             <input 
+                                                v-else
                                                 v-model="item.description"
                                                 type="text" 
                                                 :placeholder="$t('invc.line_description')"
@@ -934,14 +978,26 @@ const importLines = (lines, replace) => {
                         </div>
 
                         <!-- Add Item Bottom Bar -->
+                        <div class="flex gap-2">
                         <button 
                             type="button"
                             @click="addItem"
-                            class="w-full py-2.5 rounded-xl border border-dashed border-slate-200 hover:border-indigo-300 bg-slate-50/50 hover:bg-indigo-50/30 text-slate-500 hover:text-indigo-600 font-bold text-xs transition-colors flex items-center justify-center gap-1.5"
+                            class="flex-1 py-2.5 rounded-xl border border-dashed border-slate-200 hover:border-indigo-300 bg-slate-50/50 hover:bg-indigo-50/30 text-slate-500 hover:text-indigo-600 font-bold text-xs transition-colors flex items-center justify-center gap-1.5"
                         >
                             <PlusIcon class="w-4 h-4 stroke-2" />
                             <span>{{ $t('invc.add_a_new_invoice_line') }}</span>
                         </button>
+                        <button 
+                            v-if="equipment && !editing"
+                            type="button"
+                            @click="addRent"
+                            data-add-rent
+                            class="flex-1 py-2.5 rounded-xl border border-dashed border-amber-300 hover:border-amber-400 bg-amber-50/50 hover:bg-amber-50 text-amber-700 font-bold text-xs transition-colors flex items-center justify-center gap-1.5"
+                        >
+                            <PlusIcon class="w-4 h-4 stroke-2" />
+                            <span>{{ $t('invc_eq.add_rent') }}</span>
+                        </button>
+                        </div>
                     </div>
 
                     <!-- Analytical dimensions: the cost centre and project this invoice's revenue belongs to -->

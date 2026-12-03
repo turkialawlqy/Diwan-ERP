@@ -85,7 +85,9 @@ class ContractController extends Controller
             'period_from' => 'required|date',
             'period_to' => 'required|date|after_or_equal:period_from',
             'date' => 'nullable|date',
-        ], [], ['period_from' => 'بداية الفترة', 'period_to' => 'نهاية الفترة']);
+            'quantities' => 'nullable|array',
+            'quantities.*' => 'nullable|numeric|min:0',
+        ], [], ['period_from' => 'بداية الفترة', 'period_to' => 'نهاية الفترة', 'quantities.*' => 'الكمية']);
         $result = $billing->billContract($contract, $data);
 
         return back()->with('success', $result['invoice']

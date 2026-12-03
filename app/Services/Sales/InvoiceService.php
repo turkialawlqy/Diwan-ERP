@@ -222,6 +222,11 @@ class InvoiceService
 
             $items[] = [
                 'product_id' => $line['product_id'] ?? null,
+                // An equipment line (rental over a period): its revenue goes to rental revenue.
+                'equipment_id' => $line['equipment_id'] ?? null,
+                'period_from' => ! empty($line['equipment_id']) ? ($line['period_from'] ?? null) : null,
+                'period_to' => ! empty($line['equipment_id']) ? ($line['period_to'] ?? null) : null,
+                'billing_basis' => ! empty($line['equipment_id']) ? ($line['billing_basis'] ?? null) : null,
                 'item_name' => $line['item_name'],
                 'description' => $line['description'] ?? null,
                 'quantity' => $qty,

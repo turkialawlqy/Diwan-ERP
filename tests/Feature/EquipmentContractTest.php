@@ -213,6 +213,29 @@ class EquipmentContractTest extends TestCase
         $this->put(route('equipment.rentals.update', $old), ['rate' => 10])->assertSessionHasNoErrors();
     }
 
+    public function test_quantities_come_from_the_readings_and_can_be_raised_lowered_or_entered_by_hand(): void
+    {
+        $payload = $this->payload();
+        $payload['lines'][0] = ['equipment_id' => $this->loader->id, 'billing_basis' => 'hourly', 'rate' => 100, 'tax_rate' => 15];
+        $this->post(route('equipment.contracts.store'), $payload)->assertSessionHasNoErrors();
+        $contract = EquipmentRentalContract::firstOrFail();
+        [$hourly, $daily] = [$contract->lines()->orderBy('id')->first(), $contract->lines()->orderBy('id')->skip(1)->first()];
+
+        // No readings yet: the hourly line has nothing to bill, the daily one gives its 10 days.
+        $preview = $this->getJson(route('equipment.contracts.preview', ['contract' => $contract, 'period_from' => '2026-06-01', 'period_to' => '2026-06-10']))->json();
+        $this->assertSame('empty', $preview['lines'][0]['skipped']);
+        $this->assertSame(10.0, (float) $preview['lines'][1]['quantity']);
+        $this->assertSame(0.0, (float) $preview['lines'][0]['calculated']);
+
+        // Nothing to bill without a quantity; with one entered by hand the hourly line is billed, and the daily one is lowered to 8 days.
+        $this->post(route('equipment.contracts.bill', $contract), ['period_from' => '2026-06-01', 'period_to' => '2026-06-10', 'quantities' => [$hourly->id => '', $daily->id => '0']])->assertSessionHasErrors('period_from');
+        $this->post(route('equipment.contracts.bill', $contract), ['period_from' => '2026-06-01', 'period_to' => '2026-06-10', 'quantities' => [$hourly->id => '30', $daily->id => '8']])->assertSessionHasNoErrors();
+
+        $invoice = Invoice::firstOrFail();
+        $this->assertSame(7000.0, (float) $invoice->subtotal); // 30 h x 100 + 8 days x 500
+        $this->assertEqualsCanonicalizing([30.0, 8.0], EquipmentBilling::where('invoice_id', $invoice->id)->pluck('quantity')->map(fn ($q) => (float) $q)->all());
+    }
+
     public function test_billing_needs_the_bill_right_and_other_companies_cannot_see_a_contract(): void
     {
         $this->post(route('equipment.contracts.store'), $this->payload());

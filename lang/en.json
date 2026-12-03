@@ -1040,5 +1040,10 @@
     "لا يوجد بند قابل للفوترة في هذه الفترة (خارج مدة البنود أو فوترت سابقاً أو بلا كمية؛ أدخل القراءات اليومية للبنود بالساعة).": "Nothing to bill in this period (outside the lines' dates, already billed, or no quantity; enter the daily readings of hourly lines).",
     "العقد منتهٍ؛ لا يمكن إضافة معدات إليه.": "The contract has ended; equipment cannot be added to it.",
     "العقد منتهٍ؛ حدد تاريخ نهايته.": "The contract has ended; set its end date.",
-    "نهاية العقد قبل بدايته.": "The contract ends before it starts."
+    "نهاية العقد قبل بدايته.": "The contract ends before it starts.",
+    "المعدة غير متاحة للفوترة (خارج الخدمة).": "The equipment cannot be invoiced (it is out of service).",
+    "المعدة مكررة بفترات متداخلة في الفاتورة.": "The equipment is repeated with overlapping periods on the invoice.",
+    "فوترة المعدات تُضاف عند إنشاء الفاتورة فقط.": "Equipment lines can only be added when the invoice is created.",
+    "لا يمكن فوترة معدات: الوحدة غير مفعّلة أو لا تملك صلاحية فوترة التأجير.": "Equipment cannot be invoiced: the module is off or you may not bill rent.",
+    "هذه الفترة (أو جزء منها) فوترت سابقاً للمعدة: ": "This period (or part of it) was already invoiced for the equipment: "
 }

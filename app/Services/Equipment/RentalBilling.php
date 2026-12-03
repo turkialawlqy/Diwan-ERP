@@ -170,10 +170,12 @@ class RentalBilling
     }
 
     /**
-     * What a period costs for every active line of a contract. A line outside the period, already billed
-     * for it or with nothing to bill is listed with the reason and left out of the totals.
+     * What a period costs for every active line of a contract. A line outside the period or already billed
+     * for it is listed with the reason and left out of the totals. The quantity of a line is what its daily
+     * readings give, unless an override (rental id => quantity) says otherwise: more or less, or a quantity
+     * for a line that has no readings.
      */
-    public function previewContract(EquipmentRentalContract $contract, Carbon $from, Carbon $to): array
+    public function previewContract(EquipmentRentalContract $contract, Carbon $from, Carbon $to, array $overrides = []): array
     {
         $lines = [];
         foreach ($contract->lines()->with('equipment')->where('status', 'active')->orderBy('id')->get() as $rental) {
@@ -193,9 +195,12 @@ class RentalBilling
                 continue;
             }
             $q = $this->quantity($rental->equipment, $rental->billing_basis, $lineFrom, $lineTo, $rental->min_hours_per_day, $rental->id);
-            $amount = round($q['quantity'] * $rental->rate, 2);
+            $override = $overrides[$rental->id] ?? null;
+            $quantity = $override !== null && $override !== '' ? round((float) $override, 2) : $q['quantity'];
+            $amount = round($quantity * $rental->rate, 2);
             $tax = $rental->type === 'customer' ? round($amount * $rental->tax_rate / 100, 2) : 0.0;
-            $lines[] = array_merge($row, ['quantity' => $q['quantity'], 'amount' => $amount, 'tax' => $tax, 'skipped' => $q['quantity'] > 0 ? null : 'empty']);
+            $lines[] = array_merge($row, ['quantity' => $quantity, 'calculated' => $q['quantity'], 'worked_hours' => $q['worked_hours'] ?? null, 'tax_rate' => (float) $rental->tax_rate,
+                'amount' => $amount, 'tax' => $tax, 'skipped' => $quantity > 0 ? null : 'empty']);
         }
         $billable = collect($lines)->whereNull('skipped');
 
@@ -208,7 +213,7 @@ class RentalBilling
      * contract, a project cost per equipment for an internal one. Each line keeps its own billing record, so its
      * billed-until date and its history stay per equipment.
      *
-     * @param  array  $data  period_from, period_to, date?
+     * @param  array  $data  period_from, period_to, date?, quantities? (rental id => quantity, to bill more or less than the readings give)
      * @return array{invoice: ?Invoice, billings: array<int, EquipmentBilling>}
      */
     public function billContract(EquipmentRentalContract $contract, array $data): array
@@ -217,7 +222,7 @@ class RentalBilling
             $contract = EquipmentRentalContract::lockForUpdate()->findOrFail($contract->id);
             $from = Carbon::parse($data['period_from'])->startOfDay();
             $to = Carbon::parse($data['period_to'])->startOfDay();
-            $plan = collect($this->previewContract($contract, $from, $to)['lines'])->whereNull('skipped')->keyBy('rental_id');
+            $plan = collect($this->previewContract($contract, $from, $to, (array) ($data['quantities'] ?? []))['lines'])->whereNull('skipped')->keyBy('rental_id');
             if ($plan->isEmpty()) {
                 throw ValidationException::withMessages(['period_from' => 'لا يوجد بند قابل للفوترة في هذه الفترة (خارج مدة البنود أو فوترت سابقاً أو بلا كمية؛ أدخل القراءات اليومية للبنود بالساعة).']);
             }

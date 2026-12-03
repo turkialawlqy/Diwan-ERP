@@ -38,6 +38,9 @@ test('one contract for two pieces of equipment is billed on one invoice', async 
     await page.getByRole('button', { name: /فوترة العقد/ }).click();
     const dialog = page.locator('div.fixed.inset-0').last();
     await expect(dialog.locator('table tbody tr')).toHaveCount(2);
+    // Each line's quantity is editable: lower the first to two days.
+    await expect(dialog.locator('[data-bill-qty]')).toHaveCount(2);
+    await dialog.locator('[data-bill-qty]').first().fill('2');
     await dialog.getByRole('button', { name: 'إصدار الفاتورة' }).click();
     await expect(page.locator('main a[href*="/sales/invoices/"]')).toHaveCount(1);
     expect(errors).toEqual([]);
