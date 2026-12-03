@@ -8854,6 +8854,9 @@
         "skip_empty": "No quantity (enter the readings)",
         "to_contract": "Convert to an equipment contract (to add equipment)",
         "to_contract_hint": "This contract will become the first line of a new equipment contract that more equipment can be added to. Its billing and readings stay as they are. Continue?",
-        "edit_hint": "Lines that start or end on the contract's dates follow the change; lines with their own dates keep them. A period that was already billed cannot be crossed."
+        "edit_hint": "Lines that start or end on the contract's dates follow the change; lines with their own dates keep them. A period that was already billed cannot be crossed.",
+        "recorded_hours": "Recorded hours: {n}",
+        "calculated_n": "Calculated: {n}",
+        "quantity_hint": "The quantity comes from the daily readings (hourly lines) or the days of the period; raise or lower it, or enter one for a line without readings."
     }
 }
