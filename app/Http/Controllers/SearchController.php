@@ -12,6 +12,7 @@ use App\Models\CustomerSubscription;
 use App\Models\CustomerVehicle;
 use App\Models\Employee;
 use App\Models\EquipmentPreparation;
+use App\Models\EquipmentRentalContract;
 use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\JournalEntry;
@@ -103,6 +104,13 @@ class SearchController extends Controller
                     ->where(fn ($q) => $q->where('number', 'like', $like)->orWhere('operator', 'like', $like)->orWhereHas('equipment', fn ($c) => $c->where('code', 'like', $like)->orWhere('name', 'like', $like)))
                     ->latest('prep_date')->select('id', 'number', 'equipment_id', 'prep_date', 'status', 'operator'),
                 'present' => fn ($r) => ['title' => $r->number.' — '.($r->equipment?->name ?? ''), 'code' => (string) $r->number, 'subtitle' => $r->prep_date->format('Y-m-d').' · '.(EquipmentPreparation::STATUSES[$r->status] ?? $r->status), 'url' => route('equipment.preparations.edit', $r->id)],
+            ],
+            'equipment_contracts' => [
+                'label' => 'عقود تأجير المعدات', 'permission' => 'equipment.rentals.view',
+                'query' => fn ($like) => EquipmentRentalContract::query()->with(['customer:id,name', 'project:id,code,name'])
+                    ->where(fn ($q) => $q->where('number', 'like', $like)->orWhere('site', 'like', $like)->orWhereHas('customer', fn ($c) => $c->where('name', 'like', $like)))
+                    ->latest('id')->select('id', 'number', 'type', 'customer_id', 'project_id', 'site', 'start_date', 'status'),
+                'present' => fn ($r) => ['title' => $r->number.' — '.($r->type === 'customer' ? $r->customer?->name : $r->project?->name), 'code' => (string) $r->number, 'subtitle' => $r->start_date->format('Y-m-d').' · '.($r->status === 'active' ? 'جارٍ' : 'منتهٍ'), 'url' => route('equipment.contracts.show', $r->id)],
             ],
             'customers' => [
                 'label' => 'العملاء', 'permission' => 'sales.clients.view',

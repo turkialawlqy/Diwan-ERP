@@ -58,6 +58,7 @@ const close = () => closeForm.post(route('equipment.rentals.close', r.id), { pre
             <div class="bg-white border border-slate-200 rounded-2xl p-3"><div class="text-slate-400">{{ $t('eq2_equipment_rentals_show.recorded_working_hours') }}</div><div class="font-mono font-black text-lg">{{ summary.worked_hours }}</div></div>
             <div class="bg-white border border-slate-200 rounded-2xl p-3"><div class="text-slate-400">{{ isCustomer ? $t('eq2_equipment_rentals_show.total_billed') : $t('eq2_equipment_rentals_show.total_charged') }}</div><div class="font-mono font-black text-lg">{{ money(summary.billed) }}</div><div class="text-slate-400">{{ $t('eq2_equipment_rentals_show.billed_until_n', { n0: r.billed_until ? date(r.billed_until) : '—' }) }}</div></div>
         </div>
+        <p v-if="r.contract" class="mb-2 text-xs"><Link :href="route('equipment.contracts.show', r.contract.id)" class="text-indigo-600 font-bold">{{ $t('eq_contract.part_of', { n: r.contract.number }) }}</Link></p>
         <p v-if="r.site || r.notes" class="mb-4 text-xs text-slate-500"><template v-if="r.site">{{ $t('eq2_equipment_rentals_show.site_n', { n0: r.site }) }} </template>{{ r.notes }}</p>
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">

@@ -1029,5 +1029,13 @@
     "مركز التكلفة": "Cost center",
     "الحساب": "Account",
     "اختر حساب مصروف فرعياً (غير رئيسي).": "Pick a detail expense account (not a parent account).",
-    "اختر مستودع الصرف.": "Pick the issue warehouse."
+    "اختر مستودع الصرف.": "Pick the issue warehouse.",
+    "أضف معدة واحدة على الأقل إلى العقد.": "Add at least one equipment to the contract.",
+    "المعدة مكررة في العقد.": "The equipment is repeated on the contract.",
+    "أساس الفوترة": "Billing basis",
+    "تم إنهاء العقد وإعادة معداته إلى المتاحة": "The contract is ended and its equipment is available again",
+    "تمت إضافة المعدة إلى العقد": "The equipment was added to the contract",
+    "العقد منتهٍ؛ لا يمكن إضافة معدة إليه.": "The contract has ended; equipment cannot be added to it.",
+    "المعدة مضافة إلى هذا العقد مسبقاً.": "The equipment is already on this contract.",
+    "لا يوجد بند قابل للفوترة في هذه الفترة (خارج مدة البنود أو فوترت سابقاً أو بلا كمية؛ أدخل القراءات اليومية للبنود بالساعة).": "Nothing to bill in this period (outside the lines' dates, already billed, or no quantity; enter the daily readings of hourly lines)."
 }

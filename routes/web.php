@@ -644,6 +644,14 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
         Route::post('/rentals/{rental}/close', [EQ\RentalController::class, 'close'])->name('rentals.close');
         Route::get('/rentals/{rental}/preview', [EQ\RentalController::class, 'preview'])->name('rentals.preview');
         Route::post('/rentals/{rental}/bill', [EQ\RentalController::class, 'bill'])->name('rentals.bill');
+        // One contract for a group of equipment
+        Route::get('/contracts/create', [EQ\ContractController::class, 'create'])->name('contracts.create');
+        Route::post('/contracts', [EQ\ContractController::class, 'store'])->name('contracts.store');
+        Route::get('/contracts/{contract}', [EQ\ContractController::class, 'show'])->name('contracts.show');
+        Route::get('/contracts/{contract}/preview', [EQ\ContractController::class, 'preview'])->name('contracts.preview');
+        Route::post('/contracts/{contract}/bill', [EQ\ContractController::class, 'bill'])->name('contracts.bill');
+        Route::post('/contracts/{contract}/close', [EQ\ContractController::class, 'close'])->name('contracts.close');
+        Route::post('/contracts/{contract}/lines', [EQ\ContractController::class, 'addLine'])->name('contracts.lines.store');
         Route::get('/maintenance', [EQ\MaintenanceOrderController::class, 'index'])->name('maintenance.index');
         Route::get('/maintenance/dashboard', [EQ\MaintenanceOrderController::class, 'dashboard'])->name('maintenance.dashboard');
         Route::get('/maintenance/stock', [EQ\MaintenanceOrderController::class, 'stock'])->name('maintenance.stock');

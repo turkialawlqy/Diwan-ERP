@@ -8828,5 +8828,29 @@
         "syncing": "Sending...",
         "signed_out": "The login expired; sign in again (the saved sales stay on this device).",
         "refused": "The sale was refused."
+    },
+    "eq_contract": {
+        "new": "New equipment rental contract",
+        "new_hint": "One contract for a group of equipment: the customer, site and dates once, and a price and billing basis for each equipment",
+        "type": "Contract type",
+        "equipment_lines": "Equipment on the contract",
+        "lines_hint": "More equipment can be added later from the contract page",
+        "price": "Price",
+        "own_dates": "Own dates for this equipment",
+        "add_equipment": "Add equipment",
+        "title_n": "Contract {n}",
+        "part_of": "Part of contract {n}",
+        "line": "Contract line",
+        "equipment_count": "Equipment",
+        "invoices": "Contract invoices",
+        "bill_contract": "Bill the contract (one invoice)",
+        "charge_contract": "Charge the contract to the project",
+        "total": "Total",
+        "tax": "Tax",
+        "default_contract_date": "Empty = the contract date",
+        "close_hint": "All equipment on the contract is ended and becomes available.",
+        "skip_outside": "Outside the line's dates",
+        "skip_billed": "Already billed",
+        "skip_empty": "No quantity (enter the readings)"
     }
 }
