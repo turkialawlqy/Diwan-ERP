@@ -192,6 +192,23 @@ class EquipmentTest extends TestCase
         }
     }
 
+    public function test_new_order_can_issue_parts_in_the_same_step_and_rolls_back_when_stock_is_short(): void
+    {
+        $oil = Product::create(['name_ar' => 'زيت', 'sku' => 'OIL2', 'track_inventory' => true, 'is_active' => true]);
+        app(StockService::class)->receive(['product_id' => $oil->id, 'warehouse_id' => $this->warehouse->id, 'quantity' => 5, 'unit_cost' => 10, 'type' => 'opening']);
+        $payload = ['equipment_id' => $this->loader->id, 'type' => 'corrective', 'date' => '2026-06-10', 'warehouse_id' => $this->warehouse->id];
+
+        $this->post(route('equipment.maintenance.store'), $payload + ['lines' => [['product_id' => $oil->id, 'quantity' => 2]]])->assertSessionHasNoErrors();
+        $order = MaintenanceOrder::firstOrFail();
+        $this->assertSame(20.0, (float) $order->parts_cost);
+        $this->assertSame(3.0, app(StockService::class)->onHand($oil->id, $this->warehouse->id));
+
+        $count = MaintenanceOrder::count();
+        $this->post(route('equipment.maintenance.store'), $payload + ['lines' => [['product_id' => $oil->id, 'quantity' => 99]]]);
+        $this->assertSame($count, MaintenanceOrder::count());
+        $this->assertSame(3.0, app(StockService::class)->onHand($oil->id, $this->warehouse->id));
+    }
+
     public function test_hourly_customer_rental_with_daily_minimum_is_invoiced_once(): void
     {
         $customer = Customer::create(['name' => 'شركة البناء', 'status' => 'active']);

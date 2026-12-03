@@ -1,22 +1,38 @@
 <script setup>
 import DatePicker from '@/Components/UI/DatePicker.vue';
 import SelectCreate from '@/Components/UI/SelectCreate.vue';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import axios from 'axios';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/UI/PageHeader.vue';
 import Dialog from '@/Components/UI/Dialog.vue';
 import Field from '@/Components/UI/Field.vue';
+import ProductPicker from '@/Components/Documents/ProductPicker.vue';
 import Pagination from '@/Components/UI/Pagination.vue';
 import { money, date, today } from '@/utils/format';
 
-const props = defineProps({ orders: Object, filters: Object, equipment: Array, warehouses: Array, prefill: Number });
-const blank = () => ({ equipment_id: props.prefill || '', type: 'preventive', date: today(), hours_reading: '', km_reading: '', technician: '', warehouse_id: props.warehouses[0]?.id || '', notes: '' });
+const props = defineProps({ orders: Object, filters: Object, equipment: Array, warehouses: Array, costCenters: Array, expenseAccounts: Array, prefill: Number });
+const blank = () => ({ equipment_id: props.prefill || '', type: 'preventive', date: today(), hours_reading: '', km_reading: '', technician: '', warehouse_id: props.warehouses[0]?.id || '', notes: '', cost_center_id: '', account_id: '', lines: [] });
 const form = useForm(blank());
 const open = ref(false);
 const create = () => { form.defaults(blank()).reset(); form.clearErrors(); open.value = true; };
 const save = () => form.post(route('equipment.maintenance.store'));
 const selected = computed(() => props.equipment.find((e) => e.id === Number(form.equipment_id)));
+// Parts issued with the order: only what the chosen warehouse holds; charged to the equipment's cost centre unless another is picked.
+const addLine = () => form.lines.push({ product_id: null, quantity: 1 });
+const stockOf = ref({});
+const pickProduct = async (l, p) => {
+    if (!p) return;
+    try {
+        const { data } = await axios.get(route('equipment.maintenance.stock'), { params: { product_id: p.id } });
+        stockOf.value = { ...stockOf.value, [p.id]: data.stock };
+    } catch { /* unknown */ }
+};
+const onHand = (id) => (id ? Number(stockOf.value[id]?.[form.warehouse_id] ?? 0) : null);
+const warehouseChanged = () => { form.lines = form.lines.filter((l) => !l.product_id || onHand(l.product_id) > 0); };
+watch(selected, (e) => { if (e && !form.cost_center_id) form.cost_center_id = e.cost_center_id || ''; });
+
 
 const q = ref(props.filters.q || '');
 const filter = (extra = {}) => router.get(route('equipment.maintenance.index'), { ...props.filters, q: q.value || undefined, ...extra }, { preserveState: true, replace: true });
@@ -70,8 +86,23 @@ onMounted(() => { if (props.prefill) create(); });
                 <Field v-if="selected && ['hours','both'].includes(selected.meter_type)" :label="$t('eq2_equipment_maintenance_index.hour_meter')" :hint="$t('eq2_equipment_maintenance_index.current_n', { n0: selected.current_hours })"><input v-model.number="form.hours_reading" type="text" inputmode="decimal" data-num min="0" step="0.1" class="w-full rounded-xl border-slate-200 text-xs" /></Field>
                 <Field v-if="selected && ['km','both'].includes(selected.meter_type)" :label="$t('eq2_equipment_maintenance_index.kilometers')" :hint="$t('eq2_equipment_maintenance_index.current_n', { n0: Number(selected.current_km).toLocaleString('en-US') })"><input v-model.number="form.km_reading" type="text" inputmode="decimal" data-num min="0" step="0.1" class="w-full rounded-xl border-slate-200 text-xs" /></Field>
                 <Field :label="$t('eq2_equipment_maintenance_index.technician_workshop')"><input v-model="form.technician" class="w-full rounded-xl border-slate-200 text-xs" /></Field>
-                <Field :label="$t('eq2_equipment_maintenance_index.issue_warehouse')"><SelectCreate v-model="form.warehouse_id" :options="warehouses" entity="warehouse" label="name_ar" :allow-empty="false" /></Field>
+                <Field :label="$t('eq2_equipment_maintenance_index.issue_warehouse')"><SelectCreate v-model="form.warehouse_id" :options="warehouses" entity="warehouse" label="name_ar" :allow-empty="false" @update:modelValue="$nextTick(warehouseChanged)" /></Field>
                 <Field :label="$t('eq2_equipment_maintenance_index.work_fault_description')" class="col-span-2"><textarea v-model="form.notes" rows="2" class="w-full rounded-xl border-slate-200 text-xs"></textarea></Field>
+                <div v-if="$can('equipment.maintenance.issue')" class="col-span-2 border-t border-dashed border-slate-200 pt-3 space-y-2">
+                    <h4 class="font-black text-slate-700">{{ $t('eq2_equipment_maintenance_index.parts_to_issue') }}</h4>
+                    <div class="grid grid-cols-2 gap-3">
+                        <Field :label="$t('eq2_equipment_maintenance_show.cost_center')" :error="form.errors.cost_center_id"><SelectCreate v-model="form.cost_center_id" :options="costCenters" entity="cost_center" :label="(cc) => `${cc.code} - ${cc.name_ar}`" /></Field>
+                        <Field :label="$t('eq2_equipment_maintenance_show.expense_account')" :error="form.errors.account_id"><SelectCreate v-model="form.account_id" :options="expenseAccounts" entity="account" :defaults="{ type: 'expense' }" :label="(acc) => `${acc.code} - ${acc.name_ar}`" :empty-label="$t('eq2_equipment_maintenance_show.default_maintenance_account')" /></Field>
+                    </div>
+                    <div v-for="(l, i) in form.lines" :key="i" class="grid grid-cols-12 gap-2 items-start">
+                        <div class="col-span-7"><ProductPicker v-model="l.product_id" :warehouse-id="form.warehouse_id" @select="pickProduct(l, $event)" /><p v-if="form.errors[`lines.${i}.product_id`]" class="text-rose-600">{{ form.errors[`lines.${i}.product_id`] }}</p></div>
+                        <div class="col-span-3"><input v-model.number="l.quantity" type="text" inputmode="decimal" data-num class="w-full rounded-xl border-slate-200 text-xs font-mono" />
+                            <div v-if="l.product_id" :class="['text-[10px] mt-0.5', onHand(l.product_id) < Number(l.quantity) ? 'text-rose-600 font-bold' : 'text-slate-400']">{{ $t('eq2_equipment_maintenance_show.available_n', { n0: onHand(l.product_id) }) }}</div></div>
+                        <button type="button" @click="form.lines.splice(i, 1)" class="col-span-2 py-2 text-rose-600 font-bold">{{ $t('eq2_equipment_maintenance_show.delete') }}</button>
+                    </div>
+                    <p v-if="form.errors.items || form.errors.lines" class="text-rose-600 font-bold">{{ form.errors.items || form.errors.lines }}</p>
+                    <button type="button" @click="addLine" class="px-3 py-1.5 rounded-xl border border-slate-200 font-bold">{{ $t('eq2_equipment_maintenance_show.item_2') }}</button>
+                </div>
                 <p v-if="form.type === 'preventive'" class="col-span-2 text-slate-500">{{ $t('eq2_equipment_maintenance_index.due_or_upcoming_items_are_added') }}</p>
             </div>
             <template #footer>
