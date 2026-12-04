@@ -6,6 +6,7 @@ use App\Models\Branch;
 use App\Models\Currency;
 use App\Services\ActiveBranch;
 use App\Services\ActiveFiscalYear;
+use App\Services\Reports\ReportTemplates;
 use App\Services\Saas\PlanGuard;
 use App\Services\SelfUpdate;
 use App\Services\Tax\CountryFeatures;
@@ -114,6 +115,8 @@ class HandleInertiaRequests extends Middleware
             'routePermissions' => fn () => $user && $currentTenant
                 ? array_filter(config('erp_permissions.routes'), fn ($p, $name) => ! app(PlanGuard::class)->unavailable($currentTenant, $name), ARRAY_FILTER_USE_BOTH)
                 : [],
+            // Reports with a print design of the company: their print button opens the designed PDF.
+            'reportTemplates' => fn () => $user && $currentTenant ? app(ReportTemplates::class)->designed() : (object) [],
             'brand' => [
                 'name' => config('app.name'),
                 'name_en' => config('app.brand.name_en'),

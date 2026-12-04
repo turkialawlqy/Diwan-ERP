@@ -24,6 +24,6 @@ class ReportExportController extends Controller
 
         return $format === 'xlsx'
             ? response($exporter->xlsx($table), 200, ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition' => "attachment; filename=\"{$name}.xlsx\""])
-            : response($exporter->pdf($table), 200, ['Content-Type' => 'application/pdf', 'Content-Disposition' => "attachment; filename=\"{$name}.pdf\""]);
+            : response($exporter->pdf($table, $report), 200, ['Content-Type' => 'application/pdf', 'Content-Disposition' => ($request->boolean('inline') ? 'inline' : 'attachment')."; filename=\"{$name}.pdf\""]);
     }
 }

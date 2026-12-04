@@ -24,7 +24,9 @@ const { t } = useI18n();
 
 const props = defineProps({
     templates: Array,
+    reports: { type: Array, default: () => [] },
 });
+const resetReport = (r) => { if (confirm(t('rtpl.confirm_reset', { n: r.title }))) router.delete(route('templates.reports.reset', r.template_id)); };
 
 // Free-form templates exist for every printable document kind.
 const kinds = computed(() => ({ invoice: t('z_templates_index.sales_invoice'), quotation: t('z_templates_index.quotation'), sales_order: t('z_templates_index.sales_order'), credit_note: t('z_templates_index.credit_note_return'), debit_note: t('z_templates_index.debit_note'), receipt: t('z_templates_index.receipt_voucher'), payment: t('z_templates_index.supplier_payment_voucher'), expense: t('z_templates_index.payment_voucher_expense'), revenue: t('z_templates_index.receipt_voucher_revenue'), journal: t('z_templates_index.journal_entry'), purchase_invoice: t('z_templates_index.purchase_invoice'), purchase_order: t('z_templates_index.purchase_order') }));
@@ -206,6 +208,24 @@ const getTypeName = (type) => {
                     </div>
                 </div>
             </div>
+
+            <!-- Reports: each report of the catalog, with its own print design (the standard print when it has none) -->
+            <section v-if="reports.length && $can('admin.templates.edit')" data-report-templates>
+                <h2 class="text-sm font-black text-slate-800 mb-1">{{ $t('rtpl.reports') }}</h2>
+                <p class="text-xs text-slate-500 mb-3">{{ $t('rtpl.reports_hint') }}</p>
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <div v-for="r in reports" :key="r.key" class="bg-white rounded-2xl border border-slate-200/80 p-4 flex items-center justify-between gap-3 text-xs" data-report-template-card>
+                        <div class="min-w-0">
+                            <div class="font-bold text-slate-800 truncate">{{ r.title }}</div>
+                            <span :class="['inline-block mt-1 px-2 py-0.5 rounded-full font-bold', r.template_id ? 'bg-emerald-50 text-emerald-700 border border-emerald-100' : 'bg-slate-100 text-slate-500']">{{ r.template_id ? $t('rtpl.custom') : $t('rtpl.standard') }}</span>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <Link :href="route('templates.reports.open', r.key)" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold" :data-design-report="r.key">{{ r.template_id ? $t('rtpl.edit_design') : $t('rtpl.design') }}</Link>
+                            <button v-if="r.template_id && $can('admin.templates.delete')" type="button" @click="resetReport(r)" class="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600" :title="$t('rtpl.reset')"><TrashIcon class="w-4 h-4" /></button>
+                        </div>
+                    </div>
+                </div>
+            </section>
         </div>
     </AppLayout>
 </template>

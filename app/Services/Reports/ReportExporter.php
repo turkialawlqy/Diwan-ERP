@@ -84,7 +84,7 @@ class ReportExporter
     /** A PDF page set past this many rows takes too long to draw; the complete list is the Excel file. */
     public const PDF_MAX_ROWS = 4000;
 
-    public function pdf(array $table): string
+    public function pdf(array $table, ?string $report = null): string
     {
         if (! app()->runningInConsole()) {
             @set_time_limit(180);
@@ -98,6 +98,12 @@ class ReportExporter
             $table['bold'] = array_values(array_unique([...array_filter($table['bold'] ?? [], fn ($i) => $i < self::PDF_MAX_ROWS - 1), count($rows) - 1]));
             $table['rows'] = $rows;
             $table['subtitle'] .= ' — اقتُطع الجدول عند '.self::PDF_MAX_ROWS.' سطر، والكشف الكامل في ملف Excel';
+        }
+
+        // A report with a design of the company prints with it.
+        $designs = app(ReportTemplates::class);
+        if ($report && ($template = $designs->forReport($report))) {
+            return $designs->pdf($table, $template);
         }
 
         $company = app(TenantManager::class)->getCompany() ?? Company::first();

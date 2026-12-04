@@ -84,6 +84,7 @@ use App\Http\Controllers\RemoteAccessController;
 use App\Http\Controllers\Reports\InsightsController;
 use App\Http\Controllers\Reports\ReportController;
 use App\Http\Controllers\Reports\ReportExportController;
+use App\Http\Controllers\Reports\ReportTemplateController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\Sales as S;
 use App\Http\Controllers\Sales\CommissionController;
@@ -955,6 +956,12 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
     Route::get('/templates', [TemplateController::class, 'index'])->name('templates.index');
     Route::get('/templates/create', [TemplateController::class, 'create'])->name('templates.create');
     Route::post('/templates', [TemplateController::class, 'store'])->name('templates.store');
+    // The print design of each report (the reports of the export catalog)
+    Route::get('/templates/reports/{key}', [ReportTemplateController::class, 'open'])->name('templates.reports.open');
+    Route::get('/templates/reports/design/{template}', [ReportTemplateController::class, 'designer'])->name('templates.reports.designer');
+    Route::put('/templates/reports/design/{template}', [ReportTemplateController::class, 'update'])->name('templates.reports.update');
+    Route::get('/templates/reports/design/{template}/pdf', [ReportTemplateController::class, 'pdf'])->name('templates.reports.pdf');
+    Route::delete('/templates/reports/design/{template}', [ReportTemplateController::class, 'reset'])->name('templates.reports.reset');
     Route::get('/templates/{template}/designer', [TemplateController::class, 'designer'])->name('templates.designer');
     Route::put('/templates/{template}', [TemplateController::class, 'update'])->name('templates.update');
     Route::post('/templates/{template}/duplicate', [TemplateController::class, 'duplicate'])->name('templates.duplicate');

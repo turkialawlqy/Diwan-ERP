@@ -1046,5 +1046,8 @@
     "فوترة المعدات تُضاف عند إنشاء الفاتورة فقط.": "Equipment lines can only be added when the invoice is created.",
     "لا يمكن فوترة معدات: الوحدة غير مفعّلة أو لا تملك صلاحية فوترة التأجير.": "Equipment cannot be invoiced: the module is off or you may not bill rent.",
     "هذه الفترة (أو جزء منها) فوترت سابقاً للمعدة: ": "This period (or part of it) was already invoiced for the equipment: ",
-    "أدخل ساعات العمل لكل معدة محددة.": "Enter the working hours of each selected equipment."
+    "أدخل ساعات العمل لكل معدة محددة.": "Enter the working hours of each selected equipment.",
+    "تم حفظ تصميم التقرير؛ سيُطبَع به من الآن": "The report design is saved; it will print with it from now on",
+    "عاد التقرير إلى الطباعة الافتراضية": "The report is back to the standard print",
+    "لا توجد بيانات نموذجية لمعاينة هذا التقرير بعد.": "There is no sample data to preview this report yet."
 }
