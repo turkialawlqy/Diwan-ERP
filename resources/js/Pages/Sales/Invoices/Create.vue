@@ -467,12 +467,16 @@ const removeItem = (index) => {
     }
 };
 
+// An untouched blank line is left out when the document has other lines.
+const withoutBlankLines = (items) => { const real = items.filter((i) => i.equipment_id || i.product_id || String(i.item_name || '').trim() || Number(i.unit_price) > 0); return real.length ? real : items; };
+
 const submitInvoice = () => {
     if (form.payment_status === 'paid') {
         form.paid_amount = grandTotal.value;
     }
-    if (editing) form.put(route('sales.invoices.update', editing.id));
-    else form.post(route('sales.invoices.store'));
+    const t = form.transform((d) => ({ ...d, items: withoutBlankLines(d.items) }));
+    if (editing) t.put(route('sales.invoices.update', editing.id));
+    else t.post(route('sales.invoices.store'));
 };
 
 const formatCurrency = (val) => {

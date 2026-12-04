@@ -25,9 +25,14 @@ test('a product beyond the first records is found by typing, and picked', async 
 
 test('the payment voucher lists only the chosen supplier\'s open invoices', async ({ page }) => {
     const errors = watchErrors(page);
-    tinker(`$c = App\\Models\\Company::first(); $now = now(); $s = App\\Models\\Supplier::withoutGlobalScopes()->where('company_id', $c->id)->where('status', 'active')->orderBy('name')->first(); foreach ([[$s->id, 'E2E-P1', 100], [App\\Models\\Supplier::withoutGlobalScopes()->where('company_id', $c->id)->where('status', 'active')->whereKeyNot($s->id)->first()->id, 'E2E-OTHER', 100], [$s->id, 'E2E-PAID', 0]] as [$sup, $no, $left]) { Illuminate\\Support\\Facades\\DB::table('purchase_invoices')->insert(['company_id' => $c->id, 'supplier_id' => $sup, 'invoice_number' => $no, 'invoice_date' => '2026-01-10', 'subtotal' => 100, 'total' => 100, 'remaining_amount' => $left, 'created_at' => $now, 'updated_at' => $now]); } echo 'ok';`);
+    const name = tinker(`$c = App\\Models\\Company::first(); $now = now(); $s = App\\Models\\Supplier::withoutGlobalScopes()->where('company_id', $c->id)->where('status', 'active')->orderBy('name')->first(); foreach ([[$s->id, 'E2E-P1', 100], [App\\Models\\Supplier::withoutGlobalScopes()->where('company_id', $c->id)->where('status', 'active')->whereKeyNot($s->id)->first()->id, 'E2E-OTHER', 100], [$s->id, 'E2E-PAID', 0]] as [$sup, $no, $left]) { Illuminate\\Support\\Facades\\DB::table('purchase_invoices')->insert(['company_id' => $c->id, 'supplier_id' => $sup, 'invoice_number' => $no, 'invoice_date' => '2026-01-10', 'subtotal' => 100, 'total' => 100, 'remaining_amount' => $left, 'created_at' => $now, 'updated_at' => $now]); } echo $s->name;`).trim();
 
     await page.goto('/purchases/payments/create');
+    // The form opens empty: pick the supplier first, then its open invoices are listed.
+    const supplier = page.locator('[data-select-create]').first().locator('input[type=text]').first();
+    await supplier.click();
+    await supplier.pressSequentially(name.slice(0, 6), { delay: 20 });
+    await page.locator('[data-select-list] button:not([data-create-option])').filter({ hasText: name }).first().click();
     await expect(page.locator('form select').first().locator('option').filter({ hasText: 'E2E-P1' })).toHaveCount(1);
     await expect(page.locator('form').getByText('E2E-OTHER')).toHaveCount(0);
     await expect(page.locator('form').getByText('E2E-PAID')).toHaveCount(0);

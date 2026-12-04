@@ -151,8 +151,11 @@ const selectedCustomer = computed(() => {
     return customerList.value.find(c => c.id == form.customer_id);
 });
 
+// An untouched blank line is left out when the document has other lines.
+const withoutBlankLines = (items) => { const real = items.filter((i) => i.equipment_id || i.product_id || String(i.item_name || '').trim() || Number(i.unit_price) > 0); return real.length ? real : items; };
+
 const submit = () => {
-    form.post(route('sales.quotations.store'));
+    form.transform((d) => ({ ...d, items: withoutBlankLines(d.items) })).post(route('sales.quotations.store'));
 };
 
 // Lines read from a spreadsheet (bill of quantities): appended, or replacing the current ones.
