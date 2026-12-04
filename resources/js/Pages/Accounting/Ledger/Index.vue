@@ -36,11 +36,11 @@ const apply = () => {
 <template>
     <AppLayout>
         <Head :title="$t('a_ledger.general_ledger')" />
-        <PageHeader :title="$t('a_ledger.general_ledger_account_statement')" :subtitle="selectedAccount ? `${selectedAccount.code} - ${selectedAccount.name_ar}` : (costStatement ? `${$t('a_ledger.cost_statement')}: ${costStatement.center.code} - ${costStatement.center.name_ar}` : '')" :crumbs="[{ label: 'المحاسبة' }, { label: 'دفتر الأستاذ' }]">
-            <template #actions><ExportButtons v-if="selectedAccount" report="ledger" :params="{ account_id: filters.account_id, start_date: filters.start_date, end_date: filters.end_date, cost_center_id: filters.cost_center_id }" permission="accounting.ledger.export" /><ExportButtons v-else-if="costStatement" report="cost-center-statement" :params="{ cost_center_id: filters.cost_center_id, start_date: filters.start_date, end_date: filters.end_date, children: form.children }" permission="accounting.ledger.export" /></template>
+        <PageHeader :title="$t('a_ledger.general_ledger_account_statement')" :subtitle="selectedAccount ? `${selectedAccount.code} - ${selectedAccount.name_ar}` : (costStatement ? `${$t('a_ledger.cost_statement')}: ${costStatement.center.code} - ${costStatement.center.name_ar}` : '')" :crumbs="[{ label: $t('a_ledger.accounting') }, { label: $t('a_ledger.general_ledger') }]">
+            <template #actions><ExportButtons :printable="true" v-if="selectedAccount" report="ledger" :params="{ account_id: filters.account_id, start_date: filters.start_date, end_date: filters.end_date, cost_center_id: filters.cost_center_id }" permission="accounting.ledger.export" /><ExportButtons :printable="true" v-else-if="costStatement" report="cost-center-statement" :params="{ cost_center_id: filters.cost_center_id, start_date: filters.start_date, end_date: filters.end_date, children: form.children }" permission="accounting.ledger.export" /></template>
         </PageHeader>
 
-        <form @submit.prevent="apply" class="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 md:grid-cols-6 gap-3 text-xs mb-4">
+        <form @submit.prevent="apply" class="print:hidden bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 md:grid-cols-6 gap-3 text-xs mb-4">
             <label class="md:col-span-2"><span class="block font-bold text-slate-600 mb-1">{{ $t('ui.account') }}</span>
                 <SelectCreate v-model="form.account_id" :options="accounts" :label="(a) => `${a.code} - ${a.name_ar}`" :allow-empty="!!form.cost_center_id" :empty-label="$t('a_ledger.all_accounts')" :placeholder="$t('a_ledger.search_account')" data-ledger-account />
             </label>

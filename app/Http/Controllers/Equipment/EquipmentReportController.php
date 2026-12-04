@@ -24,6 +24,7 @@ class EquipmentReportController extends Controller
             'worked_hours' => 'ساعات العمل', 'prepared' => 'التحضير', 'operator' => 'المشغّل', 'site' => 'الجهة/الموقع'],
         'maintenance_log' => ['number' => 'أمر الصيانة', 'code' => 'الرمز', 'name' => 'المعدة', 'type' => 'النوع', 'date' => 'التاريخ', 'completed_at' => 'تاريخ الإنهاء',
             'downtime_days' => 'أيام التوقف', 'technician' => 'الفني', 'status' => 'الحالة', 'parts_cost' => 'تكلفة القطع', 'notes' => 'ملاحظات'],
+        'hours' => ['period' => 'الفترة', 'code' => 'الرمز', 'name' => 'المعدة', 'hours' => 'ساعات العمل', 'days' => 'أيام العمل', 'operator' => 'المشغّل'],
         'preparation' => ['code' => 'الرمز', 'name' => 'المعدة', 'prepared_days' => 'أيام التحضير', 'ready' => 'جاهزة', 'needs_attention' => 'تحتاج متابعة',
             'work_days' => 'أيام العمل', 'worked_unprepared' => 'عمل بلا تحضير', 'rate' => 'الالتزام %', 'operators' => 'المشغّلون'],
         'operators' => ['operator' => 'المشغّل', 'days' => 'أيام العمل', 'hours' => 'ساعات العمل', 'equipment_count' => 'عدد المعدات', 'equipment' => 'المعدات'],
@@ -32,20 +33,20 @@ class EquipmentReportController extends Controller
 
     public function index(Request $request, EquipmentReports $reports)
     {
-        [$type, $from, $to, $hours] = $this->params($request);
+        [$type, $from, $to, $hours, $group] = $this->params($request);
 
         return Inertia::render('Equipment/Reports', [
             'type' => $type,
-            'filters' => ['from' => $from->toDateString(), 'to' => $to->toDateString(), 'standard_hours' => $hours],
-            'report' => $this->run($reports, $type, $from, $to, $hours),
+            'filters' => ['from' => $from->toDateString(), 'to' => $to->toDateString(), 'standard_hours' => $hours, 'group' => $group],
+            'report' => $this->run($reports, $type, $from, $to, $hours, $group),
             'columns' => self::COLUMNS[$type],
         ]);
     }
 
     public function export(Request $request, EquipmentReports $reports): StreamedResponse
     {
-        [$type, $from, $to, $hours] = $this->params($request);
-        $report = $this->run($reports, $type, $from, $to, $hours);
+        [$type, $from, $to, $hours, $group] = $this->params($request);
+        $report = $this->run($reports, $type, $from, $to, $hours, $group);
         $columns = self::COLUMNS[$type];
 
         return response()->streamDownload(function () use ($report, $columns) {
@@ -70,18 +71,20 @@ class EquipmentReportController extends Controller
             'from' => 'nullable|date',
             'to' => 'nullable|date|after_or_equal:from',
             'standard_hours' => 'nullable|numeric|min:1|max:24',
+            'group' => 'nullable|in:day,month',
         ]);
         $from = Carbon::parse($request->input('from', now()->startOfMonth()->toDateString()))->startOfDay();
         $to = Carbon::parse($request->input('to', now()->toDateString()))->startOfDay();
         $hours = (float) $request->input('standard_hours', app(TenantManager::class)->getCompany()?->setting('equipment_standard_hours', 10) ?? 10);
 
-        return [$request->input('type', 'profitability'), $from, $to, $hours];
+        return [$request->input('type', 'profitability'), $from, $to, $hours, $request->input('group', 'day')];
     }
 
-    protected function run(EquipmentReports $reports, string $type, Carbon $from, Carbon $to, float $hours): array
+    protected function run(EquipmentReports $reports, string $type, Carbon $from, Carbon $to, float $hours, string $group = 'day'): array
     {
         return match ($type) {
             'utilization' => $reports->utilization($from, $to, $hours),
+            'hours' => $reports->hours($from, $to, $group),
             'compliance' => $reports->compliance($from, $to),
             'parts' => $reports->parts($from, $to),
             'attendance' => $reports->attendance($from, $to),

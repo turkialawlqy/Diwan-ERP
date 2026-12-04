@@ -20,6 +20,7 @@ const form = useForm({
     operator: editing?.operator ?? '',
     hours_reading: editing?.hours_reading ?? '',
     km_reading: editing?.km_reading ?? '',
+    worked_hours: editing?.worked_hours ?? '',
     status: editing?.status ?? 'ready',
     notes: editing?.notes ?? '',
     attachment_ids: [],
@@ -45,6 +46,7 @@ const input = 'w-full rounded-xl border-slate-200 text-xs';
                     <SelectCreate v-model="form.equipment_id" :options="equipment" :label="(e) => `${e.code} — ${e.name}`" :allow-empty="false" required :placeholder="$t('eq_prep.pick_equipment')" data-prep-equipment />
                 </Field>
                 <Field :label="$t('ui.date')" :error="form.errors.prep_date"><DatePicker v-model="form.prep_date" :max="today()" :class="input" /></Field>
+                <Field :label="$t('eq_prep.worked_hours')" :error="form.errors.worked_hours" :hint="$t('eq_prep.worked_hours_hint')"><input v-model="form.worked_hours" type="text" inputmode="decimal" data-num required data-prep-worked-hours :class="input" class="font-mono" /></Field>
                 <Field :label="$t('eq_prep.operator')" :error="form.errors.operator"><input v-model="form.operator" :class="input" /></Field>
                 <Field v-if="usesHours" :label="$t('eq_prep.hours_reading')" :error="form.errors.hours_reading"><input v-model="form.hours_reading" type="text" inputmode="decimal" data-num :class="input" class="font-mono" /></Field>
                 <Field v-if="usesKm" :label="$t('eq_prep.km_reading')" :error="form.errors.km_reading"><input v-model="form.km_reading" type="text" inputmode="decimal" data-num :class="input" class="font-mono" /></Field>

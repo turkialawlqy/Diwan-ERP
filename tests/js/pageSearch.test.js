@@ -72,12 +72,12 @@ test('the article is told apart from a hamza: «إلغاء» is not «ال» + �
 // ---------------------------------------------------------------- the user's examples (T01–T06)
 
 test('T01 an exact page name opens that page first', () => {
-    const r = owner.search('دفتر الأستاذ');
+    const r = owner.search('كشف حساب');
     assert.equal(first(r).kind, 'page');
     assert.equal(first(r).entry.routeName, 'accounting.ledger.index');
     assert.equal(first(r).tier, 1);
     // The ledger sits in «التقارير» under the sub-heading «المحاسبة».
-    assert.deepEqual(first(r).entry.path, ['التقارير', 'المحاسبة', 'دفتر الأستاذ']);
+    assert.deepEqual(first(r).entry.path, ['التقارير', 'المحاسبة', 'كشف حساب']);
 });
 
 test('T02 without hamza, with diacritics or tatweel: the same page', () => {
@@ -103,7 +103,7 @@ test('T03 a section name shows the section with every page the user may open, in
     const ledger = r.items.find((i) => i.kind === 'page' && i.entry.routeName === 'accounting.ledger.index');
     assert.ok(ledger, 'the ledger, through its sub-heading «المحاسبة»');
     assert.equal(ledger.tier, 5);
-    assert.deepEqual(ledger.entry.path, ['التقارير', 'المحاسبة', 'دفتر الأستاذ']);
+    assert.deepEqual(ledger.entry.path, ['التقارير', 'المحاسبة', 'كشف حساب']);
     assert.ok(flatRoutes.includes('accounting.trial-balance.index'));
 });
 
@@ -343,8 +343,8 @@ test('short words are whole words, except the last one being typed: «P&L» is n
     const r = s.search('P&L');
     assert.equal(first(r).entry.routeName, 'accounting.reports.income-statement');
     assert.ok(!pagesOf(r).some((e) => e.routeName === 'sales.price-lists.index'));
-    // The last word may still be a start: «دفتر ا» while typing «دفتر الأستاذ».
-    assert.equal(first(owner.search('دفتر ا')).entry.routeName, 'accounting.ledger.index');
+    // The last word may still be a start: «كشف ح» while typing «كشف حساب».
+    assert.equal(first(owner.search('كشف ح')).entry.routeName, 'accounting.ledger.index');
 });
 
 test('«القوائم» and «القوايم», «الميزانية» and «الموازنة» go where an accountant expects', () => {

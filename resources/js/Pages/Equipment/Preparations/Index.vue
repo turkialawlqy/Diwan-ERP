@@ -20,9 +20,10 @@ const selected = ref([]);
 const pending = computed(() => props.rows.filter((r) => !r.preparation).map((r) => r.equipment.id));
 const allSelected = computed(() => pending.value.length > 0 && pending.value.every((id) => selected.value.includes(id)));
 const toggleAll = () => { selected.value = allSelected.value ? [] : [...pending.value]; };
-const bulk = useForm({ status: 'ready', operator: '', notes: '' });
+const bulk = useForm({ status: 'ready', operator: '', notes: '', hours: {} });
 const prepareSelected = () => {
-    bulk.transform((data) => ({ ...data, prep_date: props.date, equipment_ids: selected.value }))
+    // The hours each ticked equipment worked that day are required.
+    bulk.transform((data) => ({ ...data, prep_date: props.date, equipment_ids: selected.value, hours: Object.fromEntries(selected.value.map((id) => [id, data.hours[id] ?? ''])) }))
         .post(route('equipment.preparations.bulk'), { preserveScroll: true, onSuccess: () => { selected.value = []; } });
 };
 </script>
@@ -37,11 +38,12 @@ const prepareSelected = () => {
             </template>
         </PageHeader>
 
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+        <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
             <StatCard :label="$t('eq_prep.total')" :value="counts.total" />
             <StatCard :label="$t('eq_prep.ready')" :value="counts.ready" tone="emerald" />
             <StatCard :label="$t('eq_prep.needs_attention')" :value="counts.needs_attention" tone="amber" />
             <StatCard :label="$t('eq_prep.missing')" :value="counts.missing" :tone="counts.missing ? 'rose' : 'emerald'" />
+            <StatCard :label="$t('eq_prep.hours_today')" :value="counts.hours" tone="indigo" />
         </div>
 
         <div v-if="$can('equipment.preparations.create') && pending.length" class="bg-white border border-slate-200 rounded-2xl p-3 mb-3 text-xs flex flex-wrap items-end gap-3" data-prep-bulk>
@@ -56,6 +58,8 @@ const prepareSelected = () => {
                 <input v-model="bulk.notes" type="text" :placeholder="$t('eq_prep.notes')" class="rounded-xl border-slate-200 text-xs" />
                 <button type="button" :disabled="bulk.processing" @click="prepareSelected" class="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold hover:bg-indigo-700 disabled:opacity-50" data-prep-bulk-do>{{ $t('eq_prep.bulk_prepare') }}</button>
             </template>
+            <p v-if="bulk.errors.hours" class="basis-full text-rose-600 font-bold">{{ bulk.errors.hours }}</p>
+            <p v-else-if="selected.length" class="basis-full text-slate-500">{{ $t('eq_prep.bulk_hours_hint') }}</p>
         </div>
 
         <div class="bg-white border border-slate-200 rounded-2xl overflow-x-auto text-xs" data-prep-sheet>
@@ -65,6 +69,7 @@ const prepareSelected = () => {
                         <th v-if="$can('equipment.preparations.create')" class="px-3 py-2 w-8"></th>
                         <th class="px-3 py-2 text-start">{{ $t('eq_prep.equipment') }}</th>
                         <th class="px-3 py-2 text-start">{{ $t('ui.status') }}</th>
+                        <th class="px-3 py-2 text-start">{{ $t('eq_prep.worked_hours') }}</th>
                         <th class="px-3 py-2 text-start">{{ $t('eq_prep.operator') }}</th>
                         <th class="px-3 py-2 text-start">{{ $t('eq_prep.cards') }}</th>
                         <th class="px-3 py-2 text-start">{{ $t('eq_prep.notes') }}</th>
@@ -81,6 +86,10 @@ const prepareSelected = () => {
                             <span v-else class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-bold border border-amber-100">{{ $t('eq_prep.needs_attention_one') }}</span>
                             <span v-if="r.preparation" class="text-slate-400 font-mono ms-2">{{ r.preparation.number }}</span>
                         </td>
+                        <td class="px-3 py-2 font-mono">
+                            <span v-if="r.preparation">{{ r.preparation.worked_hours ?? '—' }}</span>
+                            <input v-else-if="selected.includes(r.equipment.id)" v-model.number="bulk.hours[r.equipment.id]" type="text" inputmode="decimal" data-num :placeholder="$t('eq_prep.hours_placeholder')" :aria-label="$t('eq_prep.worked_hours')" :class="['w-20 rounded-lg text-xs font-mono', bulk.errors.hours ? 'border-rose-400' : 'border-slate-200']" data-prep-hours />
+                        </td>
                         <td class="px-3 py-2 text-slate-600">{{ r.preparation?.operator || '' }}</td>
                         <td class="px-3 py-2"><span v-if="r.preparation" class="inline-flex items-center gap-1 text-slate-500"><PaperClipIcon class="w-4 h-4" /> {{ r.preparation.files }}</span></td>
                         <td class="px-3 py-2 text-slate-500 max-w-xs truncate">{{ r.preparation?.notes || '' }}</td>
@@ -89,7 +98,7 @@ const prepareSelected = () => {
                             <RowActions v-else-if="r.preparation" :edit="$can('equipment.preparations.edit') ? route('equipment.preparations.edit', r.preparation.id) : null" :remove="$can('equipment.preparations.delete') ? remove(r.preparation) : null" :confirm="$t('eq_prep.confirm_delete', { number: r.preparation.number })" />
                         </td>
                     </tr>
-                    <tr v-if="!rows.length"><td colspan="7" class="px-4 py-8 text-center text-slate-400">{{ $t('eq_prep.no_equipment') }}</td></tr>
+                    <tr v-if="!rows.length"><td colspan="8" class="px-4 py-8 text-center text-slate-400">{{ $t('eq_prep.no_equipment') }}</td></tr>
                 </tbody>
             </table>
         </div>

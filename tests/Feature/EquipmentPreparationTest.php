@@ -6,10 +6,13 @@ use App\Models\Attachment;
 use App\Models\Company;
 use App\Models\Equipment;
 use App\Models\EquipmentPreparation;
+use App\Models\EquipmentReading;
+use App\Services\Equipment\EquipmentReports;
 use App\Services\Saas\AlertService;
 use App\Services\TenantManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -48,7 +51,7 @@ class EquipmentPreparationTest extends TestCase
         $this->equipment('C', 'out_of_service');
         $today = now()->toDateString();
 
-        $this->post(route('equipment.preparations.store'), ['equipment_id' => $a->id, 'prep_date' => $today, 'operator' => 'سالم', 'status' => 'ready'])
+        $this->post(route('equipment.preparations.store'), ['equipment_id' => $a->id, 'prep_date' => $today, 'operator' => 'سالم', 'worked_hours' => 8, 'status' => 'ready'])
             ->assertSessionHasNoErrors()->assertRedirect();
 
         $this->get(route('equipment.preparations.index'))->assertOk()->assertInertia(fn ($p) => $p->where('counts.total', 2)->where('counts.ready', 1)->where('counts.missing', 1)
@@ -60,7 +63,7 @@ class EquipmentPreparationTest extends TestCase
     {
         $a = $this->equipment();
         $today = now()->toDateString();
-        $payload = ['equipment_id' => $a->id, 'prep_date' => $today, 'status' => 'ready'];
+        $payload = ['equipment_id' => $a->id, 'prep_date' => $today, 'worked_hours' => 8, 'status' => 'ready'];
 
         $this->post(route('equipment.preparations.store'), $payload)->assertSessionHasNoErrors();
         $this->post(route('equipment.preparations.store'), $payload)->assertSessionHasErrors('equipment_id');
@@ -73,7 +76,7 @@ class EquipmentPreparationTest extends TestCase
         $a = $this->equipment();
         $ids = collect([1, 2])->map(fn ($n) => $this->post(route('attachments.stage', ['kind' => 'equipment-preparation']), ['file' => UploadedFile::fake()->create("card-$n.pdf", 20, 'application/pdf')])->assertCreated()->json('data.id'))->all();
 
-        $this->post(route('equipment.preparations.store'), ['equipment_id' => $a->id, 'prep_date' => now()->toDateString(), 'status' => 'needs_attention', 'attachment_ids' => $ids])->assertSessionHasNoErrors();
+        $this->post(route('equipment.preparations.store'), ['equipment_id' => $a->id, 'prep_date' => now()->toDateString(), 'worked_hours' => 0, 'status' => 'needs_attention', 'attachment_ids' => $ids])->assertSessionHasNoErrors();
         $prep = EquipmentPreparation::first();
         $this->assertSame(2, $prep->attachments()->count());
 
@@ -89,12 +92,12 @@ class EquipmentPreparationTest extends TestCase
     public function test_it_is_company_scoped_and_permissioned(): void
     {
         $a = $this->equipment();
-        $this->post(route('equipment.preparations.store'), ['equipment_id' => $a->id, 'prep_date' => now()->toDateString(), 'status' => 'ready']);
+        $this->post(route('equipment.preparations.store'), ['equipment_id' => $a->id, 'prep_date' => now()->toDateString(), 'worked_hours' => 8, 'status' => 'ready']);
         $prep = EquipmentPreparation::first();
 
         $other = Company::factory()->create();
         $foreign = app(TenantManager::class)->runAs($other, fn () => Equipment::create(['code' => 'ZZ', 'name' => 'x', 'status' => 'available', 'ownership' => 'owned', 'meter_type' => 'hours']));
-        $this->post(route('equipment.preparations.store'), ['equipment_id' => $foreign->id, 'prep_date' => now()->toDateString(), 'status' => 'ready'])->assertSessionHasErrors('equipment_id');
+        $this->post(route('equipment.preparations.store'), ['equipment_id' => $foreign->id, 'prep_date' => now()->toDateString(), 'worked_hours' => 8, 'status' => 'ready'])->assertSessionHasErrors('equipment_id');
 
         $this->actingAs($this->userWithRole($this->company, 'sales'));
         $this->get(route('equipment.preparations.index'))->assertForbidden();
@@ -108,9 +111,9 @@ class EquipmentPreparationTest extends TestCase
         $c = $this->equipment('C');
         $off = $this->equipment('D', 'out_of_service');
         $today = now()->toDateString();
-        $this->post(route('equipment.preparations.store'), ['equipment_id' => $c->id, 'prep_date' => $today, 'operator' => 'سالم', 'status' => 'ready']);
+        $this->post(route('equipment.preparations.store'), ['equipment_id' => $c->id, 'prep_date' => $today, 'operator' => 'سالم', 'worked_hours' => 8, 'status' => 'ready']);
 
-        $this->post(route('equipment.preparations.bulk'), ['prep_date' => $today, 'status' => 'needs_attention', 'operator' => 'ناصر', 'equipment_ids' => [$a->id, $b->id, $c->id, $off->id, $a->id]])
+        $this->post(route('equipment.preparations.bulk'), ['prep_date' => $today, 'status' => 'needs_attention', 'operator' => 'ناصر', 'equipment_ids' => [$a->id, $b->id, $c->id, $off->id, $a->id], 'hours' => [$a->id => 6, $b->id => 0, $c->id => 3, $off->id => 1]])
             ->assertSessionHasNoErrors()->assertRedirect();
 
         $this->assertSame(3, EquipmentPreparation::count());
@@ -127,14 +130,75 @@ class EquipmentPreparationTest extends TestCase
         $foreign = app(TenantManager::class)->runAs($other, fn () => Equipment::create(['code' => 'ZZ', 'name' => 'x', 'status' => 'available', 'ownership' => 'owned', 'meter_type' => 'hours']));
         $today = now()->toDateString();
 
-        $this->post(route('equipment.preparations.bulk'), ['prep_date' => $today, 'status' => 'ready', 'equipment_ids' => [$a->id, $foreign->id]])->assertSessionHasErrors('equipment_ids.1');
-        $this->post(route('equipment.preparations.bulk'), ['prep_date' => now()->addDay()->toDateString(), 'status' => 'ready', 'equipment_ids' => [$a->id]])->assertSessionHasErrors('prep_date');
-        $this->post(route('equipment.preparations.bulk'), ['prep_date' => $today, 'status' => 'ready', 'equipment_ids' => []])->assertSessionHasErrors('equipment_ids');
+        $this->post(route('equipment.preparations.bulk'), ['prep_date' => $today, 'status' => 'ready', 'equipment_ids' => [$a->id, $foreign->id], 'hours' => [$a->id => 1, $foreign->id => 1]])->assertSessionHasErrors('equipment_ids.1');
+        $this->post(route('equipment.preparations.bulk'), ['prep_date' => now()->addDay()->toDateString(), 'status' => 'ready', 'equipment_ids' => [$a->id], 'hours' => [$a->id => 1]])->assertSessionHasErrors('prep_date');
+        $this->post(route('equipment.preparations.bulk'), ['prep_date' => $today, 'status' => 'ready', 'equipment_ids' => [], 'hours' => []])->assertSessionHasErrors('equipment_ids');
         $this->assertSame(0, EquipmentPreparation::count());
 
         $this->actingAs($this->userWithRole($this->company, 'sales'));
-        $this->post(route('equipment.preparations.bulk'), ['prep_date' => $today, 'status' => 'ready', 'equipment_ids' => [$a->id]])->assertForbidden();
+        $this->post(route('equipment.preparations.bulk'), ['prep_date' => $today, 'status' => 'ready', 'equipment_ids' => [$a->id], 'hours' => [$a->id => 1]])->assertForbidden();
         $this->assertSame(0, EquipmentPreparation::count());
+    }
+
+    public function test_the_hours_worked_are_required_and_written_into_the_days_reading(): void
+    {
+        $a = $this->equipment('A');
+        $today = now()->toDateString();
+
+        $this->post(route('equipment.preparations.store'), ['equipment_id' => $a->id, 'prep_date' => $today, 'status' => 'ready'])->assertSessionHasErrors('worked_hours');
+        $this->post(route('equipment.preparations.store'), ['equipment_id' => $a->id, 'prep_date' => $today, 'worked_hours' => 25, 'status' => 'ready'])->assertSessionHasErrors('worked_hours');
+        $this->assertSame(0, EquipmentPreparation::count());
+
+        // A reading of the day with its time in / out exists: the hours update it without losing them.
+        EquipmentReading::create(['equipment_id' => $a->id, 'date' => $today, 'worked_hours' => 2, 'check_in' => '07:00', 'check_out' => '09:00', 'operator' => 'قديم']);
+        $this->post(route('equipment.preparations.store'), ['equipment_id' => $a->id, 'prep_date' => $today, 'worked_hours' => 8.5, 'operator' => 'سالم', 'status' => 'ready'])->assertSessionHasNoErrors();
+
+        $reading = EquipmentReading::where('equipment_id', $a->id)->firstOrFail();
+        $this->assertSame(1, EquipmentReading::count());
+        $this->assertSame([8.5, 'سالم', '07:00'], [(float) $reading->worked_hours, $reading->operator, substr((string) $reading->check_in, 0, 5)]);
+
+        // Editing the preparation changes the day's hours.
+        $prep = EquipmentPreparation::firstOrFail();
+        $this->put(route('equipment.preparations.update', $prep->id), ['equipment_id' => $a->id, 'prep_date' => $today, 'worked_hours' => 6, 'operator' => 'سالم', 'status' => 'ready'])->assertSessionHasNoErrors();
+        $this->assertSame(6.0, (float) $reading->fresh()->worked_hours);
+        $this->get(route('equipment.preparations.index'))->assertInertia(fn ($p) => $p->where('counts.hours', 6)->where('rows.0.preparation.worked_hours', 6));
+    }
+
+    public function test_a_group_needs_the_hours_of_every_ticked_equipment_and_writes_each_ones_reading(): void
+    {
+        $a = $this->equipment('A');
+        $b = $this->equipment('B');
+        $today = now()->toDateString();
+        $base = ['prep_date' => $today, 'status' => 'ready', 'equipment_ids' => [$a->id, $b->id]];
+
+        $this->post(route('equipment.preparations.bulk'), $base)->assertSessionHasErrors('hours');
+        $this->post(route('equipment.preparations.bulk'), $base + ['hours' => [$a->id => 5]])->assertSessionHasErrors('hours');
+        $this->assertSame(0, EquipmentPreparation::count());
+
+        $this->post(route('equipment.preparations.bulk'), $base + ['hours' => [$a->id => 5, $b->id => 0]])->assertSessionHasNoErrors();
+        $this->assertSame([5.0, 0.0], EquipmentReading::orderBy('equipment_id')->pluck('worked_hours')->map(fn ($h) => (float) $h)->all());
+    }
+
+    public function test_the_hours_report_gives_every_equipment_by_day_or_by_month(): void
+    {
+        $a = $this->equipment('A');
+        $b = $this->equipment('B');
+        foreach (['2026-05-30' => 6, '2026-06-01' => 8, '2026-06-02' => 4] as $day => $h) {
+            EquipmentReading::create(['equipment_id' => $a->id, 'date' => $day, 'worked_hours' => $h, 'operator' => 'سالم']);
+        }
+        $reports = app(EquipmentReports::class);
+
+        $daily = $reports->hours(Carbon::parse('2026-05-01'), Carbon::parse('2026-06-30'), 'day');
+        $this->assertSame(['2026-05-30', '2026-06-01', '2026-06-02'], array_column($daily['rows'], 'period'));
+        $this->assertSame(18.0, $daily['totals']['hours']);
+
+        $monthly = $reports->hours(Carbon::parse('2026-05-01'), Carbon::parse('2026-06-30'), 'month');
+        $this->assertSame([['2026-05', 6.0, 1], ['2026-06', 12.0, 2]], array_map(fn ($r) => [$r['period'], $r['hours'], $r['days']], $monthly['rows']));
+        // Every equipment is listed, even the one that did not work.
+        $this->assertSame([['A', 18.0, 3, 6.0], ['B', 0.0, 0, 0.0]], array_map(fn ($r) => [$r['code'], $r['hours'], $r['days'], $r['avg']], $monthly['by_equipment']));
+
+        $this->get(route('equipment.reports.index', ['type' => 'hours', 'group' => 'month', 'from' => '2026-05-01', 'to' => '2026-06-30']))->assertOk()
+            ->assertInertia(fn ($p) => $p->where('report.group', 'month')->where('report.totals.hours', 18));
     }
 
     public function test_the_morning_alert_names_working_equipment_not_prepared_yesterday(): void

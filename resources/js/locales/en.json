@@ -49,7 +49,7 @@
         "accounting": "Accounting",
         "chart_of_accounts": "Chart of Accounts",
         "journal_entries": "Journal Entries",
-        "general_ledger": "General Ledger",
+        "general_ledger": "Account statement",
         "trial_balance": "Trial Balance",
         "reports": "Reports",
         "sales_reports": "Sales Reports",
@@ -3070,8 +3070,8 @@
         "entry_number": "Entry number",
         "opening_balance": "Opening balance",
         "no_transactions_in_this_period": "No transactions in this period",
-        "general_ledger": "General ledger",
-        "general_ledger_account_statement": "General ledger / account statement",
+        "general_ledger": "Account statement",
+        "general_ledger_account_statement": "Account statement",
         "opening_balance_2": "Opening balance",
         "total_debit": "Total debit",
         "total_credit": "Total credit",
@@ -3085,7 +3085,9 @@
         "by_account": "Summary by account",
         "net_debit_credit": "Net (debit − credit)",
         "centers_n": "Includes {n} centres (the centre and its sub-centres)",
-        "total": "Total"
+        "total": "Total",
+        "print": "Print",
+        "accounting": "Accounting"
     },
     "a_wht": {
         "date": "Date",
@@ -4097,7 +4099,12 @@
         "selected_n": "Selected: {n}",
         "bulk_prepare": "Prepare selected",
         "bulk_title": "Bulk preparation",
-        "bulk_hint": "Everything selected is prepared with the same status in one go; equipment already prepared is skipped."
+        "bulk_hint": "Everything selected is prepared with the same status in one go; equipment already prepared is skipped.",
+        "worked_hours": "Working hours",
+        "worked_hours_hint": "How many hours the equipment worked that day (0 if it did not); written into the day's reading and shown in the working-hours report",
+        "hours_placeholder": "Hours",
+        "hours_today": "Hours worked this day",
+        "bulk_hours_hint": "Enter the working hours of each ticked equipment in the «Working hours» column before preparing."
     },
     "stockin": {
         "title": "Stock-in requests",
@@ -8877,5 +8884,16 @@
         "monthly": "Monthly",
         "recorded_hours": "Recorded hours: {n}",
         "rent_of": "Rent of {name} ({code})"
+    },
+    "eq_hours": {
+        "title": "Working hours",
+        "hint": "How many hours each equipment worked: daily or monthly (from the daily preparation and readings)",
+        "group": "Group by",
+        "daily": "Daily",
+        "monthly": "Monthly",
+        "hours": "Total hours",
+        "days": "Days worked",
+        "avg": "Avg hours/day",
+        "insight": "{hours} working hours in {days} working days."
     }
 }

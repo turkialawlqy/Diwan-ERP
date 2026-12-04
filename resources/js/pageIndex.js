@@ -143,7 +143,7 @@ export const PAGE_KEYWORDS = {
     // Accounting
     'accounting.accounts.index': ['شجرة الحسابات', 'الدليل المحاسبي', 'COA'],
     'accounting.journals.index': ['قيود', 'قيد يومية', 'دفتر اليومية', 'journal'],
-    'accounting.ledger.index': ['الأستاذ العام', 'دفتر الأستاذ العام', 'حركة الحساب', 'ledger'],
+    'accounting.ledger.index': ['كشف حساب', 'الأستاذ العام', 'دفتر الأستاذ', 'دفتر الأستاذ العام', 'حركة الحساب', 'ledger', 'general ledger'],
     'accounting.statements.consolidated': ['كشف حساب', 'كشف الحساب'],
     'accounting.trial-balance.index': ['ميزان'],
     'accounting.controls.index': ['الرقابة المحاسبية', 'جودة البيانات'],

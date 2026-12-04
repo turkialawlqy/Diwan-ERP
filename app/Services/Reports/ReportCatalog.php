@@ -582,7 +582,7 @@ class ReportCatalog
         }
         $rows[] = ['date' => '', 'entry' => 'الإجمالي', 'description' => '', 'source' => '', 'debit' => $ledger['period_debit'], 'credit' => $ledger['period_credit'], 'balance' => $ledger['closing_balance']];
 
-        return $this->table('دفتر الأستاذ: '.$account->code.' - '.$account->name_ar, $this->period($from, $to), [
+        return $this->table('كشف حساب: '.$account->code.' - '.$account->name_ar, $this->period($from, $to), [
             ['date', 'التاريخ'], ['entry', 'القيد'], ['description', 'البيان'], ['source', 'المستند المصدر'], ['debit', 'مدين', 'money'], ['credit', 'دائن', 'money'], ['balance', 'الرصيد', 'money'],
         ], $rows, [0, count($rows) - 1]);
     }

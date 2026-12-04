@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\Attachment;
 use App\Models\Equipment;
 use App\Models\EquipmentPreparation;
+use App\Models\EquipmentReading;
 use App\Services\AttachmentService;
+use App\Services\Equipment\ReadingService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -30,13 +32,14 @@ class PreparationController extends Controller
 
         $rows = $equipment->map(fn ($e) => [
             'equipment' => $e,
-            'preparation' => ($p = $done[$e->id] ?? null) ? $p->only(['id', 'number', 'status', 'operator', 'notes', 'prep_date']) + ['files' => (int) ($files[$p->id] ?? 0)] : null,
+            'preparation' => ($p = $done[$e->id] ?? null) ? $p->only(['id', 'number', 'status', 'operator', 'notes', 'prep_date', 'worked_hours']) + ['files' => (int) ($files[$p->id] ?? 0)] : null,
         ])->values();
 
         return Inertia::render('Equipment/Preparations/Index', [
             'date' => $date,
             'rows' => $rows,
             'counts' => [
+                'hours' => round((float) $done->sum('worked_hours'), 2),
                 'total' => $rows->count(),
                 'ready' => $rows->where('preparation.status', 'ready')->count(),
                 'needs_attention' => $rows->where('preparation.status', 'needs_attention')->count(),
@@ -64,6 +67,7 @@ class PreparationController extends Controller
 
         $preparation = DB::transaction(function () use ($data, $request) {
             $preparation = EquipmentPreparation::create($data + ['number' => $this->nextNumber('equipment_preparation', $data['prep_date']), 'created_by' => auth()->id()]);
+            $this->recordHours($preparation);
             app(AttachmentService::class)->claim($request, $preparation, 'equipment-preparation');
 
             return $preparation;
@@ -85,7 +89,14 @@ class PreparationController extends Controller
             'notes' => 'nullable|string|max:2000',
             'equipment_ids' => 'required|array|min:1|max:500',
             'equipment_ids.*' => 'required|tenant_exists:equipment,id',
-        ]);
+            // The hours each one worked that day, by equipment id.
+            'hours' => 'required|array',
+            'hours.*' => 'required|numeric|min:0|max:24',
+        ], ['hours.required' => 'أدخل ساعات العمل لكل معدة محددة.', 'hours.*.required' => 'أدخل ساعات العمل لكل معدة محددة.']);
+        $missing = collect($data['equipment_ids'])->first(fn ($id) => ! array_key_exists((string) $id, $data['hours']));
+        if ($missing !== null) {
+            throw ValidationException::withMessages(['hours' => 'أدخل ساعات العمل لكل معدة محددة.']);
+        }
         $date = Carbon::parse($data['prep_date'])->toDateString();
 
         [$created, $skipped] = DB::transaction(function () use ($data, $date) {
@@ -94,8 +105,9 @@ class PreparationController extends Controller
             $done = EquipmentPreparation::whereIn('equipment_id', $ids)->whereDate('prep_date', $date)->pluck('equipment_id');
             $todo = $active->diff($done)->values();
             foreach ($todo as $id) {
-                EquipmentPreparation::create([
+                $preparation = EquipmentPreparation::create([
                     'equipment_id' => $id,
+                    'worked_hours' => (float) $data['hours'][(string) $id],
                     'prep_date' => $date,
                     'status' => $data['status'],
                     'operator' => $data['operator'] ?? null,
@@ -103,6 +115,11 @@ class PreparationController extends Controller
                     'number' => $this->nextNumber('equipment_preparation', $date),
                     'created_by' => auth()->id(),
                 ]);
+                try {
+                    $this->recordHours($preparation);
+                } catch (ValidationException $e) {
+                    throw ValidationException::withMessages(['hours' => Equipment::whereKey($id)->value('code').': '.collect($e->errors())->flatten()->first()]);
+                }
             }
 
             return [$todo->count(), $ids->count() - $todo->count()];
@@ -119,7 +136,7 @@ class PreparationController extends Controller
     public function edit(EquipmentPreparation $preparation)
     {
         return Inertia::render('Equipment/Preparations/Form', [
-            'preparation' => $preparation->only(['id', 'number', 'equipment_id', 'operator', 'hours_reading', 'km_reading', 'status', 'notes']) + ['prep_date' => $preparation->prep_date->toDateString()],
+            'preparation' => $preparation->only(['id', 'number', 'equipment_id', 'operator', 'hours_reading', 'km_reading', 'worked_hours', 'status', 'notes']) + ['prep_date' => $preparation->prep_date->toDateString()],
             'equipment' => $this->equipmentList(),
             'defaults' => null,
             'suggestedNumber' => $preparation->number,
@@ -132,7 +149,10 @@ class PreparationController extends Controller
         if ((int) $data['equipment_id'] !== (int) $preparation->equipment_id || $data['prep_date'] !== $preparation->prep_date->toDateString()) {
             $this->assertFirstOfTheDay($data['equipment_id'], $data['prep_date'], $preparation->id);
         }
-        $preparation->update($data);
+        DB::transaction(function () use ($preparation, $data) {
+            $preparation->update($data);
+            $this->recordHours($preparation);
+        });
 
         return redirect()->route('equipment.preparations.index', ['date' => $preparation->prep_date->toDateString()])->with('success', 'تم تحديث التحضير');
     }
@@ -156,6 +176,34 @@ class PreparationController extends Controller
         return Equipment::where('status', '!=', 'out_of_service')->orderBy('code')->get(['id', 'code', 'name', 'meter_type']);
     }
 
+    /**
+     * The day's hours go into the equipment's daily reading too, so that billing, the hours report and the attendance
+     * sheet all read the same figure. An existing reading of the day keeps its time in / out, meter and notes.
+     */
+    protected function recordHours(EquipmentPreparation $preparation): void
+    {
+        $equipment = Equipment::findOrFail($preparation->equipment_id);
+        $day = $preparation->prep_date->toDateString();
+        $existing = EquipmentReading::where('equipment_id', $equipment->id)->whereDate('date', $day)->first();
+
+        try {
+            app(ReadingService::class)->record($equipment, [
+                'date' => $day,
+                'hours_reading' => $preparation->hours_reading ?? $existing?->hours_reading,
+                'km_reading' => $preparation->km_reading ?? $existing?->km_reading,
+                'worked_hours' => $preparation->worked_hours,
+                'check_in' => $existing?->check_in, 'check_out' => $existing?->check_out,
+                'operator' => $preparation->operator ?: $existing?->operator,
+                'notes' => $existing?->notes,
+            ]);
+        } catch (ValidationException $e) {
+            $errors = $e->errors();
+            $message = collect($errors)->flatten()->first();
+            // The day's reading refuses it: a billed day, a meter lower than the last one...
+            throw ValidationException::withMessages([isset($errors['date']) ? 'prep_date' : (array_key_first($errors) ?: 'worked_hours') => $message]);
+        }
+    }
+
     protected function validated(Request $request): array
     {
         return $request->validate([
@@ -164,6 +212,8 @@ class PreparationController extends Controller
             'operator' => 'nullable|string|max:120',
             'hours_reading' => 'nullable|numeric|min:0',
             'km_reading' => 'nullable|numeric|min:0',
+            // The hours it worked that day: written for every piece of equipment (0 when it stood idle).
+            'worked_hours' => 'required|numeric|min:0|max:24',
             'status' => 'required|in:ready,needs_attention',
             'notes' => 'nullable|string|max:2000',
         ]);

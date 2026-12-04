@@ -306,6 +306,41 @@ class EquipmentReports
         return ['rows' => $rows, 'deployments' => $deployments, 'totals' => $this->totals($rows, ['days', 'hours'])];
     }
 
+    /**
+     * Hours worked per equipment, by day or by month: from the daily readings (which the daily preparation writes).
+     * Every equipment is listed in the summary, with its total, days worked and average per working day.
+     */
+    public function hours(Carbon $from, Carbon $to, string $group = 'day'): array
+    {
+        $group = $group === 'month' ? 'month' : 'day';
+        $equipment = Equipment::where('status', '!=', 'out_of_service')->orderBy('code')->get(['id', 'code', 'name'])->keyBy('id');
+        $readings = EquipmentReading::whereBetween('date', [$from->toDateString(), $to->toDateString()])->orderBy('date')->get(['equipment_id', 'date', 'worked_hours', 'operator']);
+
+        $rows = [];
+        foreach ($readings->groupBy('equipment_id') as $id => $group_) {
+            $e = $equipment[$id] ?? Equipment::find($id);
+            if (! $e) {
+                continue;
+            }
+            foreach ($group_->groupBy(fn ($r) => $group === 'month' ? $r->date->format('Y-m') : $r->date->toDateString()) as $period => $items) {
+                $rows[] = ['id' => $e->id, 'period' => $period, 'code' => $e->code, 'name' => $e->name,
+                    'hours' => round((float) $items->sum('worked_hours'), 2), 'days' => $items->filter(fn ($r) => (float) $r->worked_hours > 0)->count(),
+                    'operator' => $group === 'day' ? $items->pluck('operator')->filter()->unique()->implode('، ') : null];
+            }
+        }
+        usort($rows, fn ($a, $b) => [$a['code'], $a['period']] <=> [$b['code'], $b['period']]);
+
+        $by = $equipment->map(function ($e) use ($readings) {
+            $mine = $readings->where('equipment_id', $e->id);
+            $hours = round((float) $mine->sum('worked_hours'), 2);
+            $days = $mine->filter(fn ($r) => (float) $r->worked_hours > 0)->count();
+
+            return ['id' => $e->id, 'code' => $e->code, 'name' => $e->name, 'hours' => $hours, 'days' => $days, 'avg' => $days ? round($hours / $days, 2) : 0.0];
+        })->values()->all();
+
+        return ['rows' => $rows, 'by_equipment' => $by, 'group' => $group, 'totals' => ['hours' => round(collect($rows)->sum('hours'), 2), 'days' => collect($rows)->sum('days')]];
+    }
+
     protected function workedHours(Carbon $from, Carbon $to)
     {
         return EquipmentReading::whereBetween('date', [$from->toDateString(), $to->toDateString()])
