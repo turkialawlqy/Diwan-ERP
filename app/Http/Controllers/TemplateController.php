@@ -8,6 +8,9 @@ use App\Services\Documents\FreeformLayout;
 use App\Services\Documents\FreeformPresets;
 use App\Services\Documents\FreeformTemplates;
 use App\Services\Documents\TemplateData;
+use App\Services\Reports\ExtraReports;
+use App\Services\Reports\ReportTemplates;
+use App\Services\Saas\PlanGuard;
 use App\Services\Tax\TaxProfile;
 use App\Services\TenantManager;
 use Illuminate\Http\Request;
@@ -27,8 +30,10 @@ class TemplateController extends Controller
         $templates = PrintTemplate::when($companyId, function ($query) use ($companyId) {
             return $query->where('company_id', $companyId);
         })
+            ->where('template_type', 'not like', ReportTemplates::PREFIX.'%')
             ->latest()
             ->get();
+        $designed = PrintTemplate::where('template_type', 'like', ReportTemplates::PREFIX.'%')->get()->keyBy(fn ($t) => ReportTemplates::keyOf($t));
 
         // Ensure each template has valid layout_data
         foreach ($templates as $t) {
@@ -40,14 +45,33 @@ class TemplateController extends Controller
 
         return Inertia::render('Templates/Index', [
             'templates' => $templates,
+            // Every report of the catalog: designed (its design) or printed the standard way.
+            'reports' => collect(ReportTemplates::TITLES)->filter(fn ($title, $key) => $this->reportModuleOn($key))->map(fn ($title, $key) => ['key' => $key, 'title' => $title, 'template_id' => $designed[$key]->id ?? null])->values(),
         ]);
+    }
+
+    /** A report of a module that is switched off is not offered in the designer. */
+    protected function reportModuleOn(string $key): bool
+    {
+        $company = app(TenantManager::class)->getCompany();
+        foreach (ExtraReports::MODULES as $prefix => $module) {
+            if (str_starts_with($key, $prefix) && ! ($company && app(PlanGuard::class)->hasModuleHere($company, $module))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
      * Visual Template Designer.
      */
-    public function designer(PrintTemplate $template): Response
+    public function designer(PrintTemplate $template)
     {
+        if (ReportTemplates::isReportType($template->template_type)) {
+            return redirect()->route('templates.reports.designer', $template);
+        }
+
         if (FreeformTemplates::isFreeform($template)) {
             return app(FreeformTemplateController::class)->designer($template);
         }

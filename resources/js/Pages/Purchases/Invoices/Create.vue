@@ -72,7 +72,7 @@ const lineRate = () => Number(branchTax.value?.rate ?? props.defaultTaxRate ?? t
 
 const form = useForm({
     attachment_ids: [],
-    supplier_id: suppliersList.value[0]?.id || '',
+    supplier_id: '',
     warehouse_id: props.warehouses?.[0]?.id || '',
     branch_id: selectedBranchId.value,
     invoice_number: props.suggestedNumber || '',
@@ -91,12 +91,12 @@ const form = useForm({
     notes: '',
     items: [
         {
-            product_id: productsList.value[0]?.id || null,
-            item_name: productsList.value[0]?.name_ar || t('pinv.new_supply_line'),
+            product_id: null,
+            item_name: '',
             quantity: 1,
-            unit_price: Number(productsList.value[0]?.purchase_price) || 0,
+            unit_price: 0,
             discount: 0,
-            tax_rate: Number(productsList.value[0]?.tax_rate ?? taxRate()),
+            tax_rate: taxRate(),
             isDropdownOpen: false,
         }
     ],
@@ -451,8 +451,11 @@ const total = computed(() => {
 const addPayment = () => form.payments.push({ method: 'cash', bank_account_id: '', amount: Math.max(0, remainingNow.value) || '' });
 const paidNow = computed(() => form.payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0));
 const remainingNow = computed(() => Math.round((total.value - paidNow.value) * 100) / 100);
+// An untouched blank line is left out when the document has other lines.
+const withoutBlankLines = (items) => { const real = items.filter((i) => i.equipment_id || i.product_id || String(i.item_name || '').trim() || Number(i.unit_price) > 0); return real.length ? real : items; };
+
 const submit = () => {
-    form.transform((d) => ({ ...d, payments: d.payments.map((p) => ({ ...p, amount: Number(p.amount) || 0, bank_account_id: p.bank_account_id || null })), payment_method: d.payments.length ? d.payments[0].method : 'credit', payment_status: 'unpaid' }))
+    form.transform((d) => ({ ...d, items: withoutBlankLines(d.items), payments: d.payments.map((p) => ({ ...p, amount: Number(p.amount) || 0, bank_account_id: p.bank_account_id || null })), payment_method: d.payments.length ? d.payments[0].method : 'credit', payment_status: 'unpaid' }))
         .submit(editing ? 'put' : 'post', editing ? route('purchases.invoices.update', editing.id) : route('purchases.invoices.store'));
 };
 

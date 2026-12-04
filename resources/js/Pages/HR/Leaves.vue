@@ -13,7 +13,7 @@ import { date } from '@/utils/format';
 const { t } = useI18n();
 
 const props = defineProps({ requests: Object, types: Array, employees: Array, status: String });
-const form = useForm({ employee_id: '', leave_type_id: props.types[0]?.id || '', start_date: '', end_date: '', half_day: false, reason: '' });
+const form = useForm({ employee_id: '', leave_type_id: '', start_date: '', end_date: '', half_day: false, reason: '' });
 const decide = async (r, approve) => {
     let note = null;
     if (!approve) {

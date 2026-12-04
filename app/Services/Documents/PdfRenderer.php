@@ -20,9 +20,9 @@ class PdfRenderer
     /**
      * @param  array  $attachments  [['name' => 'x.xml', 'content' => '...', 'mime' => 'text/xml', 'description' => '...']]
      */
-    public function render(string $view, array $data = [], array $attachments = [], string $title = ''): string
+    public function render(string $view, array $data = [], array $attachments = [], string $title = '', array $options = []): string
     {
-        $mpdf = $this->make();
+        $mpdf = $this->make($options);
         $mpdf->SetTitle($title);
         $mpdf->SetAuthor($data['company']['name'] ?? config('app.name'));
         $mpdf->SetCreator(config('app.name'));

@@ -21,6 +21,7 @@ test('prepare a piece of equipment with two cards attached', async ({ page }) =>
 
     await page.locator('[data-prep-row]', { hasText: code }).locator('[data-prep-do]').click();
     await expect(page.locator('[data-prep-save]')).toBeVisible();
+    await page.locator('[data-prep-worked-hours]').fill('7.5'); // the hours it worked that day are required
     await page.locator('[data-attachment-input]').setInputFiles([
         { name: 'card-morning.txt', mimeType: 'text/plain', buffer: Buffer.from('prep card 1') },
         { name: 'card-checklist.txt', mimeType: 'text/plain', buffer: Buffer.from('prep card 2') },
@@ -51,6 +52,10 @@ test('prepare a group of equipment in one go', async ({ page }) => {
     await page.goto('/equipment/preparations');
     const missingBefore = await page.locator('[data-prep-do]').count();
     for (const code of codes) await page.locator('[data-prep-row]', { hasText: code }).locator('[data-prep-check]').check();
+    // Each ticked equipment needs its working hours.
+    await page.locator('[data-prep-bulk-do]').click();
+    await expect(page.locator('[data-prep-bulk]')).toContainText('أدخل ساعات العمل');
+    for (const code of codes) await page.locator('[data-prep-row]', { hasText: code }).locator('[data-prep-hours]').fill('6');
     await page.locator('[data-prep-bulk-do]').click();
 
     await expect(page.locator('[data-prep-do]')).toHaveCount(missingBefore - 2);

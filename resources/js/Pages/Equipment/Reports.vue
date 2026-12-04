@@ -5,6 +5,7 @@ import { computed, reactive } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/UI/PageHeader.vue';
+import ExportButtons from '@/Components/UI/ExportButtons.vue';
 import { money, qty } from '@/utils/format';
 const { t } = useI18n();
 
@@ -18,6 +19,7 @@ const types = computed(() => ({
     maintenance_log: [t('eq_reports2.maintenance_log'), t('eq_reports2.maintenance_log_hint')],
     preparation: [t('eq_reports2.preparation'), t('eq_reports2.preparation_hint')],
     operators: [t('eq_reports2.operators'), t('eq_reports2.operators_hint')],
+    hours: [t('eq_hours.title'), t('eq_hours.hint')],
 }));
 const f = reactive({ ...props.filters });
 const go = (type = props.type) => router.get(route('equipment.reports.index'), { type, ...f }, { preserveState: false });
@@ -41,7 +43,9 @@ const tone = (key, row) => {
     return '';
 };
 const linkable = (key) => ['code', 'name', 'equipment'].includes(key);
-const byColumns = computed(() => props.type === 'attendance'
+const byColumns = computed(() => props.type === 'hours'
+    ? { code: t('eq_reports2.code'), name: t('eq2_equipment_reports.equipment'), hours: t('eq_hours.hours'), days: t('eq_hours.days'), avg: t('eq_hours.avg') }
+    : props.type === 'attendance'
     ? { code: t('eq_reports2.code'), name: t('eq2_equipment_reports.equipment'), worked: t('eq_reports2.st_worked'), prepared: t('eq_reports2.st_prepared'), maintenance: t('eq_reports2.st_maintenance'), deployed: t('eq_reports2.st_deployed'), idle: t('eq_reports2.st_idle'), hours: t('eq_reports2.hours') }
     : { code: t('eq_reports2.code'), name: t('eq2_equipment_reports.equipment'), orders: t('eq_reports2.orders'), corrective: t('eq_reports2.corrective'), preventive: t('eq_reports2.preventive'), open: t('eq_reports2.open'), downtime_days: t('eq_reports2.downtime_days'), avg_repair_days: t('eq_reports2.avg_repair_days'), parts_cost: t('eq_reports2.parts_cost') });
 const deployColumns = computed(() => ({ number: t('eq_reports2.rental_no'), code: t('eq_reports2.code'), name: t('eq2_equipment_reports.equipment'), type: t('eq_reports2.kind'), to: t('eq_reports2.assigned_to'), site: t('eq_reports2.site'), start_date: t('eq_reports2.start'), end_date: t('eq_reports2.end'), days_in_period: t('eq_reports2.days_in_period'), status: t('eq_reports2.status') }));
@@ -83,6 +87,7 @@ const insights = computed(() => {
         const tot = props.report.totals;
         return [t('eq_reports2.preparation_insight', { prepared: tot.prepared_days, attention: tot.needs_attention, missed: tot.worked_unprepared })];
     }
+    if (props.type === 'hours') return [t('eq_hours.insight', { hours: props.report.totals.hours, days: props.report.totals.days })];
     if (props.type === 'operators') return [t('eq_reports2.operators_insight', { n: props.report.rows.length, hours: props.report.totals.hours })];
     const top = props.report.by_product?.[0];
     return [t('eq2_equipment_reports.total_spare_parts_n', { n0: money(props.report.totals.amount) }), top && t('eq2_equipment_reports.highest_cost_n_n', { n0: top.product, n1: money(top.amount) })].filter(Boolean);
@@ -95,6 +100,7 @@ const insights = computed(() => {
         <PageHeader :title="$t('eq2_equipment_reports.equipment_reports')" :subtitle="types[type][1]" :crumbs="[{ label: $t('eq2_equipment_reports.equipment'), href: route('equipment.index') }, { label: $t('eq2_equipment_reports.reports') }]">
             <template #actions>
                 <a v-if="$can('equipment.reports.export')" :href="exportUrl" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{{ $t('eq2_equipment_reports.export_excel_csv') }}</a>
+                <ExportButtons :report="`equipment-${type.replace('_', '-')}`" :params="{ start_date: f.from, end_date: f.to, standard_hours: type === 'utilization' ? f.standard_hours : '', group: type === 'hours' ? f.group : '' }" permission="equipment.reports.export" :printable="true" />
             </template>
         </PageHeader>
 
@@ -105,6 +111,9 @@ const insights = computed(() => {
         <form @submit.prevent="go()" class="flex flex-wrap items-end gap-3 mb-4 text-xs">
             <label class="font-bold text-slate-600">{{ $t('eq2_equipment_reports.from') }} <DatePicker v-model="f.from" class="block rounded-xl border-slate-200 text-xs" /></label>
             <label class="font-bold text-slate-600">{{ $t('eq2_equipment_reports.to') }} <DatePicker v-model="f.to" class="block rounded-xl border-slate-200 text-xs" /></label>
+            <label v-if="type === 'hours'" class="font-bold text-slate-600">{{ $t('eq_hours.group') }}
+                <select v-model="f.group" class="block rounded-xl border-slate-200 text-xs" data-hours-group><option value="day">{{ $t('eq_hours.daily') }}</option><option value="month">{{ $t('eq_hours.monthly') }}</option></select>
+            </label>
             <label v-if="type === 'utilization'" class="font-bold text-slate-600">{{ $t('eq2_equipment_reports.standard_hours_per_day') }} <input v-model.number="f.standard_hours" type="text" inputmode="decimal" data-num min="1" max="24" class="block rounded-xl border-slate-200 text-xs w-24" /></label>
             <button class="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold">{{ $t('eq2_equipment_reports.view') }}</button>
         </form>

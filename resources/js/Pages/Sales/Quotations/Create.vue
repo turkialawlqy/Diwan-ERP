@@ -38,13 +38,13 @@ const branchTax = computed(() => props.branches?.find((b) => Number(b.id) === Nu
 const lineRate = () => Number(branchTax.value?.rate ?? props.defaultTaxRate ?? taxRate());
 
 const form = useForm({
-    customer_id: props.customers?.[0]?.id || '',
+    customer_id: '',
     branch_id: selectedBranchId.value,
     quotation_number: props.suggestedNumber || 'QUO-26-1-000001',
     quotation_date: today(),
     valid_until: defaultValidUntil,
-    notes: taxRate() ? `عرض السعر ساري حتى التاريخ المحدد أعلاه. الأسعار تخضع لـ${taxLabel()}.` : 'عرض السعر ساري حتى التاريخ المحدد أعلاه.',
-    terms: '1. الدفع عند قبول العرض وتأكيد الطلب.\n2. مدة التوريد والتنفيذ متفق عليها وفق طبيعة الأعمال.\n3. هذا العرض وثيقة تقديرية ولا يعتبر فاتورة ضريبية.',
+    notes: '',
+    terms: '',
     items: [
         {
             product_id: '',
@@ -151,8 +151,11 @@ const selectedCustomer = computed(() => {
     return customerList.value.find(c => c.id == form.customer_id);
 });
 
+// An untouched blank line is left out when the document has other lines.
+const withoutBlankLines = (items) => { const real = items.filter((i) => i.equipment_id || i.product_id || String(i.item_name || '').trim() || Number(i.unit_price) > 0); return real.length ? real : items; };
+
 const submit = () => {
-    form.post(route('sales.quotations.store'));
+    form.transform((d) => ({ ...d, items: withoutBlankLines(d.items) })).post(route('sales.quotations.store'));
 };
 
 // Lines read from a spreadsheet (bill of quantities): appended, or replacing the current ones.

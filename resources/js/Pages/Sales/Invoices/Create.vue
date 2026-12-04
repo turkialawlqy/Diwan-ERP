@@ -82,7 +82,7 @@ const unitsList = ref([...(props.units || [])]);
 // Main Invoice Form
 const form = useForm({
     attachment_ids: [],
-    customer_id: customersList.value[0]?.id || '',
+    customer_id: '',
     branch_id: selectedBranchId.value,
     invoice_number: props.suggestedNumber || 'INV-26-1-000001',
     reference_number: '',
@@ -95,17 +95,17 @@ const form = useForm({
     payment_status: 'paid',
     bank_account_id: '',
     paid_amount: 0,
-    notes: 'شكراً لتعاملكم معنا.',
+    notes: '',
     cost_center_id: '',
     project_id: '',
-    terms: 'تستحق هذه الفاتورة خلال المدة المتفق عليها. تخضع لضريبة القيمة المضافة وفق أنظمة هيئة الزكاة والضريبة والجمارك بالمملكة العربية السعودية.',
+    terms: '',
     items: [
         {
             product_id: null,
-            item_name: 'خدمات استشارية وتقنية',
-            description: 'تقديم خدمات الاستشارات والدعم الفني',
+            item_name: '',
+            description: '',
             quantity: 1,
-            unit_price: 1000,
+            unit_price: 0,
             discount: 0,
             tax_rate: lineRate(),
             isDropdownOpen: false,
@@ -467,12 +467,16 @@ const removeItem = (index) => {
     }
 };
 
+// An untouched blank line is left out when the document has other lines.
+const withoutBlankLines = (items) => { const real = items.filter((i) => i.equipment_id || i.product_id || String(i.item_name || '').trim() || Number(i.unit_price) > 0); return real.length ? real : items; };
+
 const submitInvoice = () => {
     if (form.payment_status === 'paid') {
         form.paid_amount = grandTotal.value;
     }
-    if (editing) form.put(route('sales.invoices.update', editing.id));
-    else form.post(route('sales.invoices.store'));
+    const t = form.transform((d) => ({ ...d, items: withoutBlankLines(d.items) }));
+    if (editing) t.put(route('sales.invoices.update', editing.id));
+    else t.post(route('sales.invoices.store'));
 };
 
 const formatCurrency = (val) => {

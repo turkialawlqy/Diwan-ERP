@@ -11,8 +11,8 @@ import { today } from '@/utils/format';
 const props = defineProps({ accounts: Array });
 
 const form = useForm({
-    from_account_id: props.accounts?.[0]?.id || '',
-    to_account_id: props.accounts?.[1]?.id || '',
+    from_account_id: '',
+    to_account_id: '',
     amount: '',
     transfer_date: today(),
     reference: '',

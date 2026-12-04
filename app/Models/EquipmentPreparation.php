@@ -14,9 +14,9 @@ class EquipmentPreparation extends Model
 
     public const STATUSES = ['ready' => 'جاهزة', 'needs_attention' => 'تحتاج متابعة'];
 
-    protected $fillable = ['company_id', 'number', 'equipment_id', 'prep_date', 'operator', 'hours_reading', 'km_reading', 'status', 'notes', 'created_by'];
+    protected $fillable = ['company_id', 'number', 'equipment_id', 'prep_date', 'operator', 'hours_reading', 'km_reading', 'worked_hours', 'status', 'notes', 'created_by'];
 
-    protected $casts = ['prep_date' => 'date', 'hours_reading' => 'float', 'km_reading' => 'float'];
+    protected $casts = ['prep_date' => 'date', 'hours_reading' => 'float', 'km_reading' => 'float', 'worked_hours' => 'float'];
 
     public function equipment(): BelongsTo
     {

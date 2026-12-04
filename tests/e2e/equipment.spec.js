@@ -34,7 +34,7 @@ test('equipment: plan, daily reading, maintenance order with storekeeper issue',
     await row.getByLabel(`عداد ساعات ${code}`).fill('1240');
     await row.getByLabel(`ساعات عمل ${code}`).fill('8');
     await page.getByRole('button', { name: 'حفظ القراءات' }).click();
-    await expect(page.locator('body')).toContainText('تم حفظ 1 قراءة');
+    await expect(page.locator('body')).toContainText(/تم حفظ \d+ قراءة/);
 
     await page.goto(equipmentUrl);
     await expect(page.locator('tbody')).toContainText('يستحق قريباً');

@@ -19,10 +19,10 @@ const editing = props.expense;
 const form = useForm({
     title: '',
     category: t('fin_finance_expenses_form.general_expenses'),
-    account_id: props.expenseAccounts?.[0]?.id || '',
+    account_id: '',
     cost_center_id: '',
     project_id: '',
-    bank_account_id: props.bankAccounts?.[0]?.id || '',
+    bank_account_id: '',
     amount: '',
     tax_amount: '',
     taxable: false,
