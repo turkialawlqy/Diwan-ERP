@@ -13,7 +13,7 @@ import { today } from '@/utils/format';
 const props = defineProps({ suppliers: Array, whtRates: { type: Object, default: () => ({}) }, prefill: { type: Object, default: null }, bankAccounts: { type: Array, default: () => [] } });
 
 const form = useForm({
-    supplier_id: props.suppliers?.[0]?.id || '',
+    supplier_id: '',
     purchase_invoice_id: '',
     amount: '',
     payment_date: today(),

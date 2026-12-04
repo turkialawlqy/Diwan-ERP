@@ -33,7 +33,7 @@ const props = defineProps({
 
 const form = useForm({
     invoice_id: props.selectedInvoice?.id || '',
-    customer_id: props.selectedInvoice?.customer_id || props.customers?.[0]?.id || '',
+    customer_id: props.selectedInvoice?.customer_id || '',
     credit_note_number: props.suggestedNumber || 'CN-26-000001',
     credit_note_date: today(),
     subtotal: props.selectedInvoice ? Number(props.selectedInvoice.subtotal) : 0,
