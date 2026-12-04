@@ -12,7 +12,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class EquipmentReportController extends Controller
 {
-    protected const COLUMNS = [
+    public const COLUMNS = [
         'profitability' => ['code' => 'الرمز', 'name' => 'المعدة', 'hours' => 'ساعات العمل', 'revenue' => 'إيراد التأجير', 'recovery' => 'تحميل المشاريع',
             'maintenance' => 'الصيانة', 'rent_in' => 'إيجار المورد', 'depreciation' => 'الإهلاك', 'net' => 'صافي الربح', 'margin' => 'هامش %', 'cost_per_hour' => 'التكلفة/ساعة'],
         'utilization' => ['code' => 'الرمز', 'name' => 'المعدة', 'worked_hours' => 'ساعات العمل', 'available_hours' => 'الساعات المتاحة', 'utilization' => 'نسبة التشغيل %',
@@ -82,16 +82,6 @@ class EquipmentReportController extends Controller
 
     protected function run(EquipmentReports $reports, string $type, Carbon $from, Carbon $to, float $hours, string $group = 'day'): array
     {
-        return match ($type) {
-            'utilization' => $reports->utilization($from, $to, $hours),
-            'hours' => $reports->hours($from, $to, $group),
-            'compliance' => $reports->compliance($from, $to),
-            'parts' => $reports->parts($from, $to),
-            'attendance' => $reports->attendance($from, $to),
-            'maintenance_log' => $reports->maintenanceLog($from, $to),
-            'preparation' => $reports->preparation($from, $to),
-            'operators' => $reports->operators($from, $to),
-            default => $reports->profitability($from, $to),
-        };
+        return $reports->run($type, $from, $to, $hours, $group);
     }
 }

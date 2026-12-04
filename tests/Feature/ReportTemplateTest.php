@@ -45,6 +45,10 @@ class ReportTemplateTest extends TestCase
     {
         $this->assertEqualsCanonicalizing(array_keys(ReportCatalog::PERMISSIONS), array_keys(ReportTemplates::TITLES));
         $this->get(route('templates.index'))->assertOk()->assertInertia(fn ($p) => $p->has('reports', count(ReportTemplates::TITLES)));
+
+        // A report of a module that is off is not offered.
+        $this->company->setSetting('disabled_modules', ['equipment'], 'general', 'json');
+        $this->get(route('templates.index'))->assertInertia(fn ($p) => $p->where('reports', fn ($r) => collect($r)->pluck('key')->doesntContain('equipment-hours') && collect($r)->pluck('key')->contains('inv-valuation')));
     }
 
     public function test_opening_a_report_makes_its_design_from_the_standard_one(): void

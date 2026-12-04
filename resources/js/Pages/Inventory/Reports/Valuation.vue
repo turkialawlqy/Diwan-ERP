@@ -4,6 +4,7 @@ import { reactive } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/UI/PageHeader.vue';
+import ExportButtons from '@/Components/UI/ExportButtons.vue';
 import Pagination from '@/Components/UI/Pagination.vue';
 import StatCard from '@/Components/UI/StatCard.vue';
 import { qty, money } from '@/utils/format';
@@ -16,7 +17,9 @@ const apply = () => router.get(route('inventory.reports.valuation'), Object.from
 <template>
     <AppLayout>
         <Head :title="$t('i_reports_valuation.stock_valuation')" />
-        <PageHeader :title="$t('i_reports_valuation.stock_balances_and_valuation')" :subtitle="filters.as_of ? `كما في ${filters.as_of}` : 'الرصيد الحالي'" :crumbs="[{ label: 'المستودعات' }, { label: 'تقييم المخزون' }]" />
+        <PageHeader :title="$t('i_reports_valuation.stock_balances_and_valuation')" :subtitle="filters.as_of ? `كما في ${filters.as_of}` : 'الرصيد الحالي'" :crumbs="[{ label: 'المستودعات' }, { label: 'تقييم المخزون' }]">
+            <template #actions><ExportButtons report="inv-valuation" :params="{ warehouse_id: filters.warehouse_id, category_id: filters.category_id, as_of: filters.as_of, search: filters.search }" permission="inventory.reports.export" :printable="true" /></template>
+        </PageHeader>
         <form @submit.prevent="apply" class="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-2 md:grid-cols-5 gap-3 text-xs mb-4">
             <select v-model="form.warehouse_id" class="rounded-xl border-slate-200 text-xs"><option value="">{{ $t('i_reports_valuation.all_warehouses') }}</option><option v-for="w in warehouses" :key="w.id" :value="w.id">{{ w.name_ar }}</option></select>
             <select v-model="form.category_id" class="rounded-xl border-slate-200 text-xs"><option value="">{{ $t('i_reports_valuation.all_categories') }}</option><option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name_ar }}</option></select>

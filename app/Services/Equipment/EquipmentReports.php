@@ -24,6 +24,22 @@ class EquipmentReports
     public function __construct(protected MaintenanceTracker $tracker) {}
 
     /** Revenue, internal recovery and costs per equipment, with net result. */
+    /** One report of the equipment reports page by its type. */
+    public function run(string $type, Carbon $from, Carbon $to, float $standardHours = 10, string $group = 'day'): array
+    {
+        return match ($type) {
+            'utilization' => $this->utilization($from, $to, $standardHours),
+            'compliance' => $this->compliance($from, $to),
+            'parts' => $this->parts($from, $to),
+            'attendance' => $this->attendance($from, $to),
+            'maintenance_log' => $this->maintenanceLog($from, $to),
+            'preparation' => $this->preparation($from, $to),
+            'operators' => $this->operators($from, $to),
+            'hours' => $this->hours($from, $to, $group),
+            default => $this->profitability($from, $to),
+        };
+    }
+
     public function profitability(Carbon $from, Carbon $to): array
     {
         $billing = fn (string $direction, ?string $type = null) => EquipmentBilling::where('direction', $direction)

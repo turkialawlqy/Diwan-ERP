@@ -68,6 +68,8 @@ class ReportCatalog
         'tx-supplier-payments' => 'purchases.payments.export',
         'tx-expenses' => 'finance.expenses.export',
         'tx-journal-lines' => 'accounting.journals.export',
+        // Equipment, HR and inventory reports (ExtraReports).
+        ...ExtraReports::PERMISSIONS,
     ];
 
     public function __construct(protected AccountingReports $reports) {}
@@ -79,6 +81,10 @@ class ReportCatalog
 
     public function build(string $key, Request $request): array
     {
+        if (isset(ExtraReports::PERMISSIONS[$key])) {
+            return app(ExtraReports::class)->build($key, $request);
+        }
+
         return match ($key) {
             'income-statement' => $this->incomeStatement($request),
             'balance-sheet' => $this->balanceSheet($request),

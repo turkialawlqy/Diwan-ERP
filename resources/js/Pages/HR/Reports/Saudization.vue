@@ -4,6 +4,7 @@ import { reactive } from 'vue';
 import { Head, router } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/UI/PageHeader.vue';
+import ExportButtons from '@/Components/UI/ExportButtons.vue';
 import { money } from '@/utils/format';
 
 const props = defineProps({ groups: Array, total: Object, thresholds: Object, filters: Object });
@@ -18,6 +19,7 @@ const reload = () => router.get(route('hr.reports.saudization'), filters, { pres
             <template #actions>
                 <DatePicker v-model="filters.date" @change="reload" class="rounded-xl border-slate-200 text-xs" />
                 <a v-if="$can('hr.reports.export')" :href="route('hr.reports.saudization', { date: filters.date, export: 'csv' })" class="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold">{{ $t('hr_reports_saudization.export_csv') }}</a>
+                <ExportButtons report="hr-saudization" :params="{ date: filters.date }" permission="hr.reports.export" :printable="true" />
             </template>
         </PageHeader>
 

@@ -32,6 +32,7 @@ class ReportTemplates
         'approval-flow' => 'تدفق طلبات الموافقة', 'project-allocation' => 'توزيع التكاليف غير المباشرة', 'cash-forecast' => 'توقع السيولة',
         'tx-sales-invoices' => 'فواتير المبيعات', 'tx-purchase-invoices' => 'فواتير المشتريات', 'tx-customer-payments' => 'سندات القبض', 'tx-supplier-payments' => 'سندات الصرف للموردين',
         'tx-expenses' => 'المصروفات', 'tx-journal-lines' => 'أسطر القيود',
+        ...ExtraReports::TITLES,
     ];
 
     public function __construct(protected ReportCatalog $catalog, protected PdfRenderer $pdf) {}

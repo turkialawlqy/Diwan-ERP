@@ -2,6 +2,7 @@
 import { Head } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/UI/PageHeader.vue';
+import ExportButtons from '@/Components/UI/ExportButtons.vue';
 import Pagination from '@/Components/UI/Pagination.vue';
 import { qty, money } from '@/utils/format';
 
@@ -11,7 +12,9 @@ defineProps({ rows: Object });
 <template>
     <AppLayout>
         <Head :title="$t('i_reports_reorder.reorder_level_2')" />
-        <PageHeader :title="$t('i_reports_reorder.items_that_reached_the_reorder_l')" :subtitle="$t('i_reports_reorder.with_the_suggested_purchase_quan')" :crumbs="[{ label: 'المستودعات' }, { label: 'إعادة الطلب' }]" />
+        <PageHeader :title="$t('i_reports_reorder.items_that_reached_the_reorder_l')" :subtitle="$t('i_reports_reorder.with_the_suggested_purchase_quan')" :crumbs="[{ label: 'المستودعات' }, { label: 'إعادة الطلب' }]">
+            <template #actions><ExportButtons report="inv-reorder" permission="inventory.reports.export" :printable="true" /></template>
+        </PageHeader>
         <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <table class="w-full text-xs">
                 <thead class="bg-slate-50 text-slate-500"><tr><th class="text-start px-3 py-2">{{ $t('i_reports_reorder.item') }}</th><th class="text-end px-3 py-2">{{ $t('i_reports_reorder.balance') }}</th><th class="text-end px-3 py-2">{{ $t('i_reports_reorder.reorder_level') }}</th><th class="text-end px-3 py-2">{{ $t('i_reports_reorder.suggested_quantity') }}</th><th class="text-end px-3 py-2">{{ $t('i_reports_reorder.estimated_cost') }}</th></tr></thead>

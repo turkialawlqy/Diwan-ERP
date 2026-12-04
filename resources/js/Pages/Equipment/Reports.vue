@@ -5,6 +5,7 @@ import { computed, reactive } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/UI/PageHeader.vue';
+import ExportButtons from '@/Components/UI/ExportButtons.vue';
 import { money, qty } from '@/utils/format';
 const { t } = useI18n();
 
@@ -99,6 +100,7 @@ const insights = computed(() => {
         <PageHeader :title="$t('eq2_equipment_reports.equipment_reports')" :subtitle="types[type][1]" :crumbs="[{ label: $t('eq2_equipment_reports.equipment'), href: route('equipment.index') }, { label: $t('eq2_equipment_reports.reports') }]">
             <template #actions>
                 <a v-if="$can('equipment.reports.export')" :href="exportUrl" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{{ $t('eq2_equipment_reports.export_excel_csv') }}</a>
+                <ExportButtons :report="`equipment-${type.replace('_', '-')}`" :params="{ start_date: f.from, end_date: f.to, standard_hours: type === 'utilization' ? f.standard_hours : '', group: type === 'hours' ? f.group : '' }" permission="equipment.reports.export" :printable="true" />
             </template>
         </PageHeader>
 
