@@ -8,6 +8,7 @@ use App\Models\PrintTemplate;
 use App\Services\Accounting\AccountingSetupService;
 use App\Services\Accounting\PostingService;
 use App\Services\Reports\ReportCatalog;
+use App\Services\Reports\ReportFreeform;
 use App\Services\Reports\ReportTemplates;
 use App\Services\TenantManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -51,79 +52,145 @@ class ReportTemplateTest extends TestCase
         $this->get(route('templates.index'))->assertInertia(fn ($p) => $p->where('reports', fn ($r) => collect($r)->pluck('key')->doesntContain('equipment-hours') && collect($r)->pluck('key')->contains('inv-valuation')));
     }
 
-    public function test_opening_a_report_makes_its_design_from_the_standard_one(): void
+    public function test_every_report_prints_with_the_built_in_free_design_without_any_setup(): void
+    {
+        $query = ['cost_center_id' => CostCenter::value('id'), 'start_date' => '2026-06-01', 'end_date' => '2026-06-30'];
+        $pdf = $this->get(route('reports.export', ['report' => 'cost-center-statement', 'format' => 'pdf', 'inline' => 1] + $query))->assertOk();
+        $this->assertStringStartsWith('%PDF', $pdf->getContent());
+        $this->assertStringContainsString('inline', $pdf->headers->get('Content-Disposition'));
+        $this->assertSame(0, PrintTemplate::count(), 'printing makes no template');
+
+        // The built-in design heads the page in the middle: the company, the report and its period.
+        $designs = app(ReportTemplates::class);
+        $layout = $designs->builtIn('cost-center-statement', $designs->columnsOf('cost-center-statement'), $this->company->id);
+        $page = $layout['page']['width'];
+        foreach (['{{company.name}}', '{{report.title}}', '{{report.subtitle}}'] as $field) {
+            $el = collect($layout['elements'])->firstWhere('content', $field);
+            $this->assertSame('center', $el['style']['align'], $field);
+            $this->assertEqualsWithDelta($page / 2, $el['x'] + $el['w'] / 2, 0.01, $field.' is centred on the page');
+        }
+        $this->assertContains('debit', array_column(collect($layout['elements'])->firstWhere('type', 'table')['columns'], 'key'));
+    }
+
+    public function test_opening_a_report_makes_its_design_from_the_built_in_one(): void
     {
         $this->get(route('templates.reports.open', 'cost-center-statement'))->assertRedirect();
         $template = PrintTemplate::where('template_type', 'report:cost-center-statement')->firstOrFail();
-        $this->assertSame('report', $template->layout_data['mode']);
-        $this->assertContains('debit', array_column($template->layout_data['table']['columns'], 'key'));
+        $this->assertTrue(ReportTemplates::isFreeform($template));
+        $this->assertRedirectsToDesigner($template);
 
         // Opening again does not make a second one; the report templates are not in the documents' list.
         $this->get(route('templates.reports.open', 'cost-center-statement'));
         $this->assertSame(1, PrintTemplate::where('template_type', 'report:cost-center-statement')->count());
-        $this->get(route('templates.index'))->assertInertia(fn ($p) => $p->where('templates', [])->where('reports.12.template_id', $template->id));
-        $this->get(route('templates.reports.designer', $template))->assertOk()->assertInertia(fn ($p) => $p->component('Templates/ReportDesigner')->where('report.key', 'cost-center-statement')->has('sample.rows'));
+        $this->get(route('templates.index'))->assertInertia(fn ($p) => $p->where('templates', [])->where('reports.12.template_id', $template->id)->where('reports.12.edited', false));
         $this->get(route('templates.reports.open', 'nope'))->assertNotFound();
+
+        // The same designer as the invoice's, with the report's own fields and columns.
+        $this->get(route('templates.designer', $template))->assertOk()->assertInertia(fn ($p) => $p->component('Templates/FreeformDesigner')
+            ->where('report.key', 'cost-center-statement')->where('catalogue.is_report', true)->has('catalogue.columns.0.key'));
     }
 
-    public function test_the_design_is_saved_sanitized_and_applied_to_the_table(): void
+    protected function assertRedirectsToDesigner(PrintTemplate $template): void
     {
-        $this->get(route('templates.reports.open', 'cost-center-statement'));
-        $template = PrintTemplate::where('template_type', 'report:cost-center-statement')->firstOrFail();
-        $columns = $template->layout_data['table']['columns'];
-
-        // Hide the entry column, rename the debit one, move the credit first; hostile values are clamped.
-        $layout = $template->layout_data;
-        $layout['table']['columns'] = array_values(array_merge(
-            array_filter($columns, fn ($c) => $c['key'] === 'credit'),
-            array_map(fn ($c) => $c['key'] === 'entry' ? ['visible' => false] + $c : ($c['key'] === 'debit' ? ['label' => 'عليه'] + $c : $c), array_filter($columns, fn ($c) => $c['key'] !== 'credit')),
-        ));
-        $layout['page'] = ['orientation' => 'landscape', 'size' => 'A9', 'margin' => 999, 'font_size' => 1];
-        $layout['header']['title'] = str_repeat('س', 500);
-        $layout['table']['header_bg'] = 'url(javascript:alert(1))';
-        $this->put(route('templates.reports.update', $template), ['layout' => $layout])->assertSessionHasNoErrors();
-
-        $saved = $template->fresh()->layout_data;
-        $this->assertSame('credit', $saved['table']['columns'][0]['key']);
-        $this->assertEquals(['landscape', 'A4', 30, 7], [$saved['page']['orientation'], $saved['page']['size'], $saved['page']['margin'], $saved['page']['font_size']]);
-        $this->assertSame(120, mb_strlen($saved['header']['title']));
-        $this->assertSame('#f1f5f9', $saved['table']['header_bg']);
-
-        $table = app(ReportCatalog::class)->build('cost-center-statement', request()->duplicate(['cost_center_id' => CostCenter::value('id'), 'start_date' => '2026-06-01', 'end_date' => '2026-06-30']));
-        $applied = app(ReportTemplates::class)->apply($table, $saved);
-        $keys = array_column($applied['columns'], 'key');
-        $this->assertSame('credit', $keys[0]);
-        $this->assertNotContains('entry', $keys);
-        $this->assertSame('عليه', collect($applied['columns'])->firstWhere('key', 'debit')['label']);
+        $this->get(route('templates.reports.open', ReportTemplates::keyOf($template)))->assertRedirect(route('templates.designer', $template));
     }
 
-    public function test_a_designed_report_prints_with_its_design_and_the_others_the_standard_way(): void
+    public function test_a_designed_report_prints_with_its_design_until_it_is_reset(): void
     {
         $query = ['cost_center_id' => CostCenter::value('id'), 'start_date' => '2026-06-01', 'end_date' => '2026-06-30'];
-        $standard = $this->get(route('reports.export', ['report' => 'cost-center-statement', 'format' => 'pdf'] + $query))->assertOk();
-        $this->assertStringStartsWith('%PDF', $standard->getContent());
+        $builtIn = $this->get(route('reports.export', ['report' => 'cost-center-statement', 'format' => 'pdf'] + $query))->assertOk()->getContent();
 
         $this->get(route('templates.reports.open', 'cost-center-statement'));
         $template = PrintTemplate::where('template_type', 'report:cost-center-statement')->firstOrFail();
-        $layout = $template->layout_data;
+        $layout = $template->layout_data['freeform'];
         $layout['page']['orientation'] = 'landscape';
-        $layout['footer']['signatures'] = ['المحاسب', 'المدير'];
-        $this->put(route('templates.reports.update', $template), ['layout' => $layout]);
+        $layout['elements'][] = ['type' => 'text', 'x' => 10, 'y' => 190, 'w' => 60, 'h' => 6, 'content' => 'المراجع'];
+        $layout['elements'][] = ['type' => 'script', 'x' => 0, 'y' => 0, 'w' => 10, 'h' => 10];
+        $this->post(route('templates.preview', $template), ['freeform' => $layout])->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->put(route('templates.update', $template), ['name' => 'كشف المركز', 'freeform' => $layout])->assertSessionHasNoErrors();
 
-        $designed = $this->get(route('reports.export', ['report' => 'cost-center-statement', 'format' => 'pdf', 'inline' => 1] + $query))->assertOk();
-        $this->assertStringStartsWith('%PDF', $designed->getContent());
-        $this->assertStringContainsString('inline', $designed->headers->get('Content-Disposition'));
-        $this->assertNotSame(md5($standard->getContent()), md5($designed->getContent()));
-        $this->get(route('templates.reports.pdf', $template))->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $saved = $template->fresh()->layout_data['freeform'];
+        $this->assertSame('كشف المركز', $template->fresh()->name);
+        $this->assertSame('landscape', $saved['page']['orientation']);
+        $this->assertNotContains('script', array_column($saved['elements'], 'type'));
+        $this->assertContains('المراجع', array_column($saved['elements'], 'content'));
 
-        // Another report is untouched; the page carries which reports are designed (the print button follows it).
-        $this->assertTrue(app(ReportTemplates::class)->forReport('ledger') === null);
+        $designed = $this->get(route('reports.export', ['report' => 'cost-center-statement', 'format' => 'pdf'] + $query))->assertOk()->getContent();
+        $this->assertStringStartsWith('%PDF', $designed);
+        $this->assertEquals([297, 210], [$saved['page']['width'], $saved['page']['height']], 'the design turned the page');
+        $this->assertNotSame(md5($builtIn), md5($designed));
+
+        // Another report is untouched; the page carries which reports the company designed.
+        $this->assertNull(app(ReportTemplates::class)->forReport('ledger'));
         $this->get(route('dashboard'))->assertInertia(fn ($p) => $p->where('reportTemplates.cost-center-statement', true));
 
-        // Back to the standard print.
+        // Back to the built-in design.
         $this->delete(route('templates.reports.reset', $template))->assertRedirect(route('templates.index'));
         $this->assertSame(0, PrintTemplate::where('template_type', 'like', 'report:%')->count());
-        $this->assertSame('%PDF', substr($this->get(route('reports.export', ['report' => 'cost-center-statement', 'format' => 'pdf'] + $query))->getContent(), 0, 4));
+        $this->assertStringStartsWith('%PDF', $this->get(route('reports.export', ['report' => 'cost-center-statement', 'format' => 'pdf'] + $query))->getContent());
+    }
+
+    public function test_a_report_design_starts_from_the_new_template_page(): void
+    {
+        $this->get(route('templates.create'))->assertOk()->assertInertia(fn ($p) => $p->where('reports', fn ($r) => collect($r)->contains('key', 'ledger')));
+        $this->followingRedirects()->post(route('templates.store'), ['name' => 'كشف حساب مروّس', 'template_type' => 'report:ledger'])->assertOk();
+        $template = PrintTemplate::where('template_type', 'report:ledger')->firstOrFail();
+        $this->assertTrue(ReportTemplates::isFreeform($template));
+        $this->assertSame('كشف حساب مروّس', $template->name);
+
+        // Choosing it again opens the same design.
+        $this->followingRedirects()->post(route('templates.store'), ['name' => 'x', 'template_type' => 'report:ledger'])->assertOk();
+        $this->assertSame(1, PrintTemplate::where('template_type', 'report:ledger')->count());
+        $this->assertSame('كشف حساب مروّس', $template->fresh()->name);
+        $this->post(route('templates.store'), ['name' => 'x', 'template_type' => 'report:nope'])->assertNotFound();
+        $this->post(route('templates.store'), ['name' => 'x', 'template_type' => 'invoice_a4'])->assertSessionHasErrors('template_type');
+    }
+
+    public function test_designs_of_the_retired_quick_designer_are_not_used_and_start_over_when_opened(): void
+    {
+        $old = PrintTemplate::create(['template_type' => 'report:cost-center-statement', 'name' => 'قديم', 'layout_data' => ['mode' => 'report', 'table' => ['columns' => []]], 'is_default' => true]);
+        $this->assertNull(app(ReportTemplates::class)->forReport('cost-center-statement'));
+        $query = ['cost_center_id' => CostCenter::value('id'), 'start_date' => '2026-06-01', 'end_date' => '2026-06-30'];
+        $this->assertStringStartsWith('%PDF', $this->get(route('reports.export', ['report' => 'cost-center-statement', 'format' => 'pdf'] + $query))->assertOk()->getContent());
+
+        $this->get(route('templates.designer', $old))->assertRedirect(route('templates.reports.open', 'cost-center-statement'));
+        $this->get(route('templates.reports.open', 'cost-center-statement'))->assertRedirect(route('templates.designer', $old));
+        $this->assertTrue(ReportTemplates::isFreeform($old->fresh()));
+        $this->assertSame(1, PrintTemplate::where('template_type', 'report:cost-center-statement')->count());
+
+        // A document's old template becomes a free design of its document.
+        $invoice = PrintTemplate::create(['template_type' => 'invoice_a4', 'name' => 'فاتورة قديمة', 'layout_data' => PrintTemplate::getDefaultLayoutData(), 'is_default' => true]);
+        $this->get(route('templates.designer', $invoice))->assertOk()->assertInertia(fn ($p) => $p->component('Templates/FreeformDesigner')->where('template.template_type', 'invoice'));
+        $this->assertSame('freeform', $invoice->fresh()->layout_data['mode']);
+    }
+
+    public function test_every_report_gets_its_free_design_in_the_templates_list(): void
+    {
+        $this->get(route('templates.index'))->assertOk()->assertInertia(fn ($p) => $p->where('templates', [])
+            ->where('reports', fn ($r) => collect($r)->firstWhere('key', 'cost-center-statement')['template_id'] !== null && collect($r)->where('edited', true)->isEmpty()));
+        $made = PrintTemplate::where('template_type', 'like', 'report:%')->count();
+        $this->assertGreaterThan(20, $made);
+        $template = PrintTemplate::where('template_type', 'report:cost-center-statement')->firstOrFail();
+        $this->assertTrue(ReportTemplates::isUntouched($template));
+
+        // Opening the list again makes nothing more; an untouched design prints as the built-in one.
+        $this->get(route('templates.index'));
+        $this->assertSame($made, PrintTemplate::where('template_type', 'like', 'report:%')->count());
+
+        // Saved in the designer, it is the company's own; reset, the ready one comes back with the list.
+        $this->put(route('templates.update', $template), ['freeform' => $template->layout_data['freeform']])->assertSessionHasNoErrors();
+        $this->assertFalse(ReportTemplates::isUntouched($template->fresh()));
+        $this->get(route('templates.index'))->assertInertia(fn ($p) => $p->where('reports', fn ($r) => collect($r)->firstWhere('key', 'cost-center-statement')['edited'] === true));
+        $this->delete(route('templates.reports.reset', $template));
+        $this->get(route('templates.index'))->assertInertia(fn ($p) => $p->where('reports', fn ($r) => collect($r)->firstWhere('key', 'cost-center-statement')['edited'] === false));
+    }
+
+    public function test_money_prints_as_accounting_packages_print_it(): void
+    {
+        $this->assertSame('1,250.50', ReportFreeform::money(1250.5));
+        $this->assertSame('(300.00)', ReportFreeform::money(-300));
+        $this->assertSame('-', ReportFreeform::money(0));
+        $this->assertSame('', ReportFreeform::money(null));
     }
 
     public function test_it_needs_the_templates_permission(): void

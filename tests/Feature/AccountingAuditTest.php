@@ -11,6 +11,7 @@ use App\Models\Company;
 use App\Models\Customer;
 use App\Models\Employee;
 use App\Models\EmployeeAdjustment;
+use App\Models\Expense;
 use App\Models\FiscalPeriod;
 use App\Models\FiscalYear;
 use App\Models\FixedAsset;
@@ -19,6 +20,7 @@ use App\Models\PosRegister;
 use App\Models\PosSession;
 use App\Models\Product;
 use App\Models\ProductUnit;
+use App\Models\PurchaseInvoice;
 use App\Models\StockLayer;
 use App\Models\StockMovement;
 use App\Models\Supplier;
@@ -27,12 +29,16 @@ use App\Models\SupplierPaymentAllocation;
 use App\Models\Unit;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Services\Accounting\AccountingControls;
+use App\Services\Accounting\AccountingException;
 use App\Services\Accounting\AccountingReports;
 use App\Services\Accounting\AccountingSetupService;
 use App\Services\Accounting\AccountMap;
 use App\Services\Accounting\ChequeService;
+use App\Services\Accounting\ClosingChecklist;
 use App\Services\Accounting\DepreciationService;
 use App\Services\Accounting\DocumentBackfill;
+use App\Services\Accounting\FiscalCalendar;
 use App\Services\Accounting\PostingService;
 use App\Services\Accounting\YearEndClosing;
 use App\Services\HR\PayrollService;
@@ -47,6 +53,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use Illuminate\Validation\ValidationException;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
 
@@ -586,5 +593,250 @@ class AccountingAuditTest extends TestCase
         $this->assertSame((float) $payroll->items()->first()->gross_salary, $this->balance('salaries_expense')); // not reduced by the fine
         $this->assertSame(round((float) $payroll->items()->first()->gross_salary - 200, 2), $this->balance('salaries_payable'));
         $this->assertLedgerBalanced();
+    }
+
+    // ------------------------------------------------------------ E. second review (findings 5-12)
+
+    public function test_trial_balance_totals_stay_those_of_the_ledger_under_a_level_filter(): void
+    {
+        $this->journal([['account_id' => $this->role('capital'), 'debit' => 700, 'credit' => 0], ['account_id' => $this->role('other_revenue'), 'debit' => 0, 'credit' => 700]])->assertSessionHasNoErrors();
+        $from = Carbon::parse('2026-01-01');
+        $to = Carbon::parse('2026-12-31');
+
+        $all = $this->reports()->trialBalance($from, $to);
+        $topLevel = $this->reports()->trialBalance($from, $to, true, 1);
+
+        $this->assertLessThan(count($all['rows']), count($topLevel['rows']));
+        $this->assertSame($all['totals'], $topLevel['totals']); // the hidden levels used to drop out of the totals
+        $this->assertSame(700.0, (float) $topLevel['totals']['debit']);
+        $this->assertSame($topLevel['totals']['debit'], $topLevel['totals']['credit']);
+    }
+
+    public function test_an_entry_whose_lines_do_not_balance_is_reported_whatever_its_header_says(): void
+    {
+        $this->journal([['account_id' => $this->role('capital'), 'debit' => 700, 'credit' => 0], ['account_id' => $this->role('other_revenue'), 'debit' => 0, 'credit' => 700]])->assertSessionHasNoErrors();
+        $this->assertCount(0, app(AccountingControls::class)->exceptions(now())['unbalanced']['rows']);
+
+        // A line is damaged behind the entry's back: the header totals still read equal.
+        $line = DB::table('journal_entry_lines')->where('debit', 700)->first();
+        DB::table('journal_entry_lines')->where('id', $line->id)->update(['debit' => 710]);
+
+        $rows = app(AccountingControls::class)->exceptions(now())['unbalanced']['rows'];
+        $this->assertCount(1, $rows);
+        $this->assertStringContainsString('10.00', json_encode($rows[0], JSON_UNESCAPED_UNICODE));
+        $item = collect(app(ClosingChecklist::class)->forYear(FiscalYear::firstOrFail()))->firstWhere('key', 'unbalanced');
+        $this->assertSame(1, $item['count']);
+    }
+
+    public function test_bill_lines_are_rounded_one_by_one_so_lines_header_and_entry_agree(): void
+    {
+        [$warehouse, $supplier, $item] = $this->purchaseSetup();
+        $line = ['product_id' => $item->id, 'item_name' => 'صنف مخزني', 'quantity' => 1, 'unit_price' => 0.5, 'tax_rate' => 15];
+        $this->post(route('purchases.invoices.store'), ['supplier_id' => $supplier->id, 'warehouse_id' => $warehouse->id, 'invoice_date' => '2026-06-10',
+            'payment_method' => 'credit', 'payment_status' => 'unpaid', 'items' => [$line, $line, $line]])->assertSessionHasNoErrors();
+
+        $invoice = PurchaseInvoice::with('items')->firstOrFail();
+        // 0.075 a line: 0.08 each, 0.24 in all (the lines used to keep 0.075 while the header said 0.23).
+        $this->assertSame(0.24, round((float) $invoice->items->sum('tax_amount'), 4));
+        $this->assertSame(0.24, (float) $invoice->tax_amount);
+        $this->assertSame(1.74, (float) $invoice->total);
+        $this->assertSame(1.74, round((float) $invoice->items->sum('total'), 4));
+        $this->assertSame(0.24, $this->balance('vat_input'));
+        $this->assertSame(1.74, $this->balance('payables'));
+        $this->assertLedgerBalanced();
+    }
+
+    public function test_landed_cost_on_a_carton_bill_counts_pieces_and_shows_on_the_supplier_statement(): void
+    {
+        [$warehouse, $supplier, $item] = $this->purchaseSetup();
+        $carton = Unit::create(['name_ar' => 'كرتونة', 'code' => 'CTN']);
+        ProductUnit::create(['product_id' => $item->id, 'unit_id' => $carton->id, 'factor' => 12, 'is_default' => false]);
+        $cycle = app(PurchaseCycleService::class);
+        $receipt = $cycle->receive(null, ['supplier_id' => $supplier->id, 'warehouse_id' => $warehouse->id, 'receipt_date' => '2026-06-01'],
+            [['product_id' => $item->id, 'item_name' => 'صنف مخزني', 'quantity' => 2, 'unit_id' => $carton->id, 'unit_cost' => 120]]);
+        $invoice = $cycle->invoiceReceipts(['supplier_id' => $supplier->id, 'invoice_date' => '2026-06-02', 'payment_method' => 'credit'],
+            [['goods_receipt_item_id' => $receipt->items->first()->id, 'quantity' => 2, 'unit_price' => 120, 'tax_rate' => 15]]);
+        // Half of the 24 pieces are sold before the freight bill arrives.
+        app(StockService::class)->issue(['product_id' => $item->id, 'warehouse_id' => $warehouse->id, 'quantity' => 12, 'type' => 'sale']);
+
+        $landed = $cycle->landedCost($invoice->fresh(), ['amount' => 240, 'date' => '2026-06-04', 'description' => 'شحن', 'paid_from' => 'payables', 'supplier_id' => $supplier->id]);
+
+        // 12 of 24 pieces held: half capitalised, half to cost of sales (2 "units" of 12 on hand used to capitalise it all).
+        $this->assertEquals(120, $landed->fresh()->allocation[0]['inventory']);
+        $this->assertEquals(120, $landed->fresh()->allocation[0]['cogs']);
+
+        $statement = app(SupplierStatement::class)->build($supplier->fresh());
+        $this->assertSame(516.0, $statement['closing']); // 276 bill + 240 freight on his account
+        $this->assertEquals(516, $supplier->fresh()->current_balance);
+        $this->assertSame(516.0, $this->balance('payables'));
+        $this->assertLedgerBalanced();
+    }
+
+    public function test_a_receipt_bill_paid_when_entered_leaves_nothing_owed_on_the_statement(): void
+    {
+        [$warehouse, $supplier, $item] = $this->purchaseSetup();
+        $cycle = app(PurchaseCycleService::class);
+        $receipt = $cycle->receive(null, ['supplier_id' => $supplier->id, 'warehouse_id' => $warehouse->id, 'receipt_date' => '2026-06-01'],
+            [['product_id' => $item->id, 'item_name' => 'صنف مخزني', 'quantity' => 10, 'unit_cost' => 100]]);
+        $invoice = $cycle->invoiceReceipts(['supplier_id' => $supplier->id, 'invoice_date' => '2026-06-02', 'payment_method' => 'cash', 'payment_status' => 'paid'],
+            [['goods_receipt_item_id' => $receipt->items->first()->id, 'quantity' => 10, 'unit_price' => 100, 'tax_rate' => 15]]);
+        $this->assertSame(1150.0, (float) $invoice->fresh()->paid_amount);
+
+        $statement = app(SupplierStatement::class)->build($supplier->fresh());
+        $this->assertSame(0.0, $statement['closing']); // was 1,150 "owed": the bill showed, its payment did not
+        $this->assertEquals(0, $supplier->fresh()->current_balance);
+        $this->assertSame(0.0, $this->balance('payables'));
+    }
+
+    public function test_an_asset_that_cannot_post_does_not_stop_the_depreciation_of_the_others(): void
+    {
+        $good = $this->assetCategory();
+        $broken = AssetCategory::create(['name_ar' => 'سيارات', 'useful_life_months' => 60, 'depreciation_method' => 'straight_line', 'asset_account_id' => $this->role('fixed_assets'),
+            'accumulated_account_id' => $this->role('accumulated_depreciation'), 'expense_account_id' => Account::where('is_parent', true)->value('id')]);
+        $asset = fn (AssetCategory $category, string $code) => FixedAsset::create(['asset_category_id' => $category->id, 'code' => $code, 'name_ar' => 'أصل '.$code,
+            'acquisition_date' => '2026-01-01', 'depreciation_start_date' => '2026-05-01', 'cost' => 6000, 'salvage_value' => 0, 'useful_life_months' => 60, 'depreciation_method' => 'straight_line', 'status' => 'active']);
+        $bad = $asset($broken, 'FA-BAD');
+        $fine = $asset($good, 'FA-OK');
+
+        $result = app(DepreciationService::class)->run(Carbon::parse('2026-05-31'));
+
+        $this->assertSame(1, $result['assets']);
+        $this->assertSame(100.0, $result['amount']);
+        $this->assertCount(1, $result['failed']);
+        $this->assertStringContainsString('FA-BAD', $result['failed'][0]['asset']);
+        $this->assertSame(100.0, (float) $fine->fresh()->accumulated_depreciation);
+        $this->assertSame(0.0, (float) $bad->fresh()->accumulated_depreciation);
+        $this->assertLedgerBalanced();
+
+        $this->post(route('accounting.fixed-assets.depreciate'), ['month' => '2026-06'])->assertSessionHas('error');
+        $this->assertSame(200.0, (float) $fine->fresh()->accumulated_depreciation);
+    }
+
+    public function test_a_receipt_into_negative_stock_posts_the_cost_difference_of_the_units_already_sold(): void
+    {
+        [$warehouse, , $item] = $this->purchaseSetup();
+        $this->company->setSetting('allow_negative_stock', '1');
+        $item->update(['purchase_price' => 20]);
+        $stock = app(StockService::class);
+
+        // 5 sold before any receipt, costed at 20; then 10 arrive at 30.
+        $this->assertSame(100.0, $stock->issue(['product_id' => $item->id, 'warehouse_id' => $warehouse->id, 'quantity' => 5, 'type' => 'sale']));
+        $stock->receive(['product_id' => $item->id, 'warehouse_id' => $warehouse->id, 'quantity' => 10, 'unit_cost' => 30, 'type' => 'purchase']);
+
+        // The 5 left are worth 150, not 200: the 50 is the extra cost of the 5 already sold.
+        $this->assertSame(150.0, round((float) StockMovement::where('product_id', $item->id)->sum('total_cost'), 2));
+        $this->assertSame(-50.0, $this->balance('inventory')); // only the difference entry: the test's direct movements post nothing
+        $this->assertSame(150.0, $stock->issue(['product_id' => $item->id, 'warehouse_id' => $warehouse->id, 'quantity' => 5, 'type' => 'sale']));
+        $this->assertSame(0.0, round((float) StockMovement::where('product_id', $item->id)->sum('total_cost'), 2)); // nothing stranded at zero stock
+        $this->assertLedgerBalanced();
+    }
+
+    // ------------------------------------------------------------ F. smaller findings
+
+    public function test_declining_balance_writes_off_the_rest_in_the_last_month_of_the_life(): void
+    {
+        $category = AssetCategory::create(['name_ar' => 'أجهزة', 'useful_life_months' => 12, 'depreciation_method' => 'declining_balance',
+            'asset_account_id' => $this->role('fixed_assets'), 'accumulated_account_id' => $this->role('accumulated_depreciation'), 'expense_account_id' => $this->role('depreciation_expense')]);
+        $asset = FixedAsset::create(['asset_category_id' => $category->id, 'code' => 'FA-DB', 'name_ar' => 'جهاز', 'acquisition_date' => '2025-07-01', 'depreciation_start_date' => '2025-07-01',
+            'cost' => 12000, 'salvage_value' => 0, 'useful_life_months' => 12, 'depreciation_method' => 'declining_balance', 'status' => 'active']);
+        $service = app(DepreciationService::class);
+
+        $service->run(Carbon::parse('2026-05-31'));
+        $left = round(12000 - (float) $asset->fresh()->accumulated_depreciation, 2);
+        $this->assertGreaterThan(0, $left);
+        $schedule = $service->schedule($asset->fresh());
+        $this->assertCount(1, $schedule);                       // one month left, and it takes the rest
+        $this->assertSame($left, (float) $schedule[0]['amount']);
+
+        $service->run(Carbon::parse('2026-06-30'));
+        $this->assertSame(12000.0, (float) $asset->fresh()->accumulated_depreciation); // it used to go on shrinking for years
+        $this->assertSame('fully_depreciated', $asset->fresh()->status);
+        $this->assertLedgerBalanced();
+    }
+
+    public function test_an_asset_is_not_disposed_before_its_last_posted_depreciation(): void
+    {
+        $asset = FixedAsset::create(['asset_category_id' => $this->assetCategory()->id, 'code' => 'FA-D', 'name_ar' => 'معدة', 'acquisition_date' => '2026-01-01', 'depreciation_start_date' => '2026-01-01',
+            'cost' => 6000, 'salvage_value' => 0, 'useful_life_months' => 60, 'depreciation_method' => 'straight_line', 'status' => 'active']);
+        $service = app(DepreciationService::class);
+        $service->run(Carbon::parse('2026-05-31'));
+
+        try {
+            $service->dispose($asset->fresh(), Carbon::parse('2026-03-10'), 5000, null, 'cash');
+            $this->fail('A disposal dated before posted depreciation was accepted.');
+        } catch (AccountingException $e) {
+            $this->assertSame('active', $asset->fresh()->status);
+        }
+        $service->dispose($asset->fresh(), Carbon::parse('2026-06-10'), 5000, null, 'cash');
+        $this->assertSame('disposed', $asset->fresh()->status);
+        $this->assertLedgerBalanced();
+    }
+
+    public function test_a_cash_purchase_return_needs_money_paid_on_the_bill(): void
+    {
+        [$warehouse, $supplier, $item] = $this->purchaseSetup();
+        $cycle = app(PurchaseCycleService::class);
+        $receipt = $cycle->receive(null, ['supplier_id' => $supplier->id, 'warehouse_id' => $warehouse->id, 'receipt_date' => '2026-06-01'],
+            [['product_id' => $item->id, 'item_name' => 'صنف مخزني', 'quantity' => 10, 'unit_cost' => 100]]);
+        $invoice = $cycle->invoiceReceipts(['supplier_id' => $supplier->id, 'invoice_date' => '2026-06-02', 'payment_method' => 'credit'],
+            [['goods_receipt_item_id' => $receipt->items->first()->id, 'quantity' => 10, 'unit_price' => 100, 'tax_rate' => 15]]);
+        $lines = [['purchase_invoice_item_id' => $invoice->items->first()->id, 'quantity' => 2]];
+
+        try {
+            $cycle->returnInvoice($invoice, ['return_date' => '2026-06-03', 'reason' => 'تالف', 'warehouse_id' => $warehouse->id, 'settlement' => 'cash'], $lines);
+            $this->fail('Cash came back for a bill nothing was paid on.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('settlement', $e->errors());
+        }
+        $this->assertSame(10.0, app(StockService::class)->onHand($item->id)); // nothing left half done
+        $this->assertSame(1150.0, $this->balance('payables'));
+
+        $cycle->returnInvoice($invoice, ['return_date' => '2026-06-03', 'reason' => 'تالف', 'warehouse_id' => $warehouse->id, 'settlement' => 'credit'], $lines);
+        $this->assertSame(920.0, $this->balance('payables'));
+    }
+
+    public function test_vouchers_of_a_closed_period_are_neither_deleted_nor_edited(): void
+    {
+        $voucher = ['title' => 'صيانة', 'category' => 'صيانة', 'amount' => 1000, 'taxable' => true, 'vendor_tax_number' => '310000000000003', 'expense_date' => '2026-05-10', 'payment_method' => 'cash'];
+        $this->post(route('finance.expenses.store'), $voucher)->assertSessionHasNoErrors();
+        $expense = Expense::firstOrFail();
+        $vat = fn () => json_encode($this->reports()->vatReturn(Carbon::parse('2026-05-01'), Carbon::parse('2026-05-31')));
+        $before = $vat();
+        FiscalPeriod::whereDate('start_date', '2026-05-01')->update(['status' => 'closed']);
+
+        $this->delete(route('finance.expenses.destroy', $expense->id))->assertSessionHas('error');
+        $this->put(route('finance.expenses.update', $expense->id), ['amount' => 400] + $voucher)->assertSessionHasErrors('expense_date');
+
+        $this->assertSame(1000.0, (float) $expense->fresh()->amount);
+        $this->assertSame(150.0, $this->balance('vat_input'));
+        $this->assertSame($before, $vat()); // May's return reads the same after the attempts
+    }
+
+    public function test_the_automatic_fiscal_year_fills_the_gap_and_never_overlaps_a_year_entered_by_hand(): void
+    {
+        $calendar = app(FiscalCalendar::class);
+        FiscalYear::query()->delete();
+        FiscalPeriod::query()->delete();
+        $calendar->createYear(Carbon::parse('2026-04-01'), $this->company->id);        // April 2026 - March 2027
+
+        $period = $calendar->periodFor('2026-02-10', $this->company->id);              // the usual January year would run to December
+
+        $this->assertSame('2026-02', Carbon::parse($period->start_date)->format('Y-m'));
+        $years = FiscalYear::orderBy('start_date')->get();
+        $this->assertCount(2, $years);
+        $this->assertSame(['2026-01-01', '2026-03-31'], [$years[0]->start_date->toDateString(), $years[0]->end_date->toDateString()]);
+        $this->assertSame(1, FiscalPeriod::whereDate('start_date', '<=', '2026-05-15')->whereDate('end_date', '>=', '2026-05-15')->count());
+    }
+
+    public function test_a_count_surplus_of_a_product_without_a_cost_comes_in_at_its_purchase_price(): void
+    {
+        [$warehouse, , $item] = $this->purchaseSetup();
+        $item->update(['purchase_price' => 25]);
+
+        $value = app(StockService::class)->adjustTo($item->id, $warehouse->id, 4, ['type' => 'count']);
+
+        $this->assertSame(100.0, $value); // was 0: four units on the shelf worth nothing
+        $this->assertSame(100.0, round((float) StockMovement::where('product_id', $item->id)->sum('total_cost'), 2));
+        $this->assertSame(25.0, (float) $item->fresh()->average_cost);
     }
 }

@@ -3,10 +3,16 @@
 namespace App\Http\Controllers\Accounting;
 
 use App\Http\Controllers\Controller;
+use App\Models\Branch;
 use App\Models\FiscalPeriod;
 use App\Models\FiscalYear;
+use App\Models\FiscalYearClosing;
+use App\Models\JournalEntry;
+use App\Models\User;
+use App\Services\Accounting\ClosingChecklist;
 use App\Services\Accounting\FiscalCalendar;
 use App\Services\Accounting\YearEndClosing;
+use App\Services\Accounting\YearEndSnapshots;
 use App\Services\TenantManager;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -20,7 +26,7 @@ class FiscalYearController extends Controller
     public function index(): Response
     {
         return Inertia::render('Accounting/FiscalYears/Index', [
-            'years' => FiscalYear::with('periods')->orderByDesc('start_date')->get(),
+            'years' => FiscalYear::with('periods')->withCount('closings')->orderByDesc('start_date')->get(),
             'periodTypes' => FiscalYear::PERIOD_TYPES,
         ]);
     }
@@ -112,10 +118,12 @@ class FiscalYearController extends Controller
     }
 
     /** Page: per-branch readiness, warnings and the choice «all must pass» / «close the ready ones». */
-    public function closeForm(FiscalYear $year, YearEndClosing $closing): Response
+    public function closeForm(FiscalYear $year, YearEndClosing $closing, ClosingChecklist $checklist): Response
     {
         return Inertia::render('Accounting/FiscalYears/Close', [
             'year' => $year,
+            'checklist' => $checklist->forYear($year),
+            'preview' => $closing->preview($year),
             'branches' => $closing->branchStatus($year),
             'warnings' => $closing->warnings($year),
             'ended' => ! Carbon::parse($year->end_date)->endOfDay()->isFuture(),
@@ -131,14 +139,43 @@ class FiscalYearController extends Controller
             return redirect()->route('accounting.fiscal-years.close-form', $year->id)->with('warning', 'أُقفلت الفروع الجاهزة وبقيت: '.implode('، ', $closing->report['skipped']).'. السنة ستُغلق عند إقفال الباقي.');
         }
 
-        return redirect()->route('accounting.fiscal-years.index')->with('success', $entry
+        return redirect()->route('accounting.fiscal-years.closing-report', $year->id)->with('success', $entry
             ? 'تم إقفال السنة المالية وترحيل صافي النتيجة للأرباح المحتجزة بالقيد '.$entry->entry_number
             : 'تم إقفال السنة المالية');
     }
 
-    public function reopen(FiscalYear $year, YearEndClosing $closing)
+    /** What the closing did, kept: each branch's entry and result, and whether the books still match the figures it left. */
+    public function closingReport(FiscalYear $year, YearEndSnapshots $snapshots): Response
     {
-        $closing->reopen($year);
+        $branches = Branch::withoutGlobalScopes()->where('company_id', $year->company_id)->get(['id', 'name_ar', 'name_en'])->keyBy('id');
+        $closings = FiscalYearClosing::where('fiscal_year_id', $year->id)->orderBy('id')->get();
+        $entries = JournalEntry::withoutGlobalScopes()->whereIn('id', $closings->pluck('closing_entry_id')->filter())->get(['id', 'entry_number', 'total_debit'])->keyBy('id');
+        $users = User::whereIn('id', $closings->pluck('closed_by')->filter())->pluck('name', 'id');
+
+        return Inertia::render('Accounting/FiscalYears/ClosingReport', [
+            'year' => $year,
+            'closings' => $closings->map(fn (FiscalYearClosing $c) => [
+                'branch' => $c->branch_id ? ($branches[$c->branch_id]->name ?? '#'.$c->branch_id) : 'بدون فرع',
+                'entry_id' => $c->closing_entry_id,
+                'entry_number' => $entries[$c->closing_entry_id]->entry_number ?? null,
+                'entry_total' => isset($entries[$c->closing_entry_id]) ? (float) $entries[$c->closing_entry_id]->total_debit : null,
+                'net_result' => $c->net_result === null ? null : (float) $c->net_result,
+                'residual' => $snapshots->residualResult($year, $c->branch_id),
+                'closed_at' => $c->closed_at ? Carbon::parse($c->closed_at)->format('Y-m-d H:i') : null,
+                'closed_by' => $users[$c->closed_by] ?? null,
+            ])->values(),
+            'snapshot' => [
+                'balances' => $snapshots->hasBalances($year),
+                'stock' => $snapshots->hasStock($year),
+                'balance_differences' => $snapshots->hasBalances($year) ? count($snapshots->balanceDifferences($year)) : 0,
+                'stock_differences' => $snapshots->hasStock($year) ? count($snapshots->stockDifferences($year)) : 0,
+            ],
+        ]);
+    }
+
+    public function reopen(Request $request, FiscalYear $year, YearEndClosing $closing)
+    {
+        $closing->reopen($year, $request->validate(['reason' => 'required|string|min:5|max:500'], ['reason.required' => 'سبب إعادة الفتح مطلوب.', 'reason.min' => 'اكتب سببًا واضحًا لإعادة الفتح (5 أحرف على الأقل).'])['reason']);
 
         return back()->with('success', 'تم إعادة فتح السنة المالية وعكس قيد الإقفال');
     }

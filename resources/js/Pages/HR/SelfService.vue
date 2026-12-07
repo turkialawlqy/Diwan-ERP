@@ -1,7 +1,7 @@
 <script setup>
 import { useI18n } from 'vue-i18n';
 import DatePicker from '@/Components/UI/DatePicker.vue';
-import { confirmAction } from '@/composables/useDialog';
+import { ask, confirmAction } from '@/composables/useDialog';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/UI/PageHeader.vue';
@@ -10,7 +10,17 @@ import StatusBadge from '@/Components/Documents/StatusBadge.vue';
 import { money, date, hijri } from '@/utils/format';
 const { t } = useI18n();
 
-const props = defineProps({ employee: Object, leaveBalance: Object, leaveRequests: Array, loans: Array, payslips: Array, leaveTypes: Array, adminLines: { type: Array, default: () => [] } });
+const props = defineProps({ employee: Object, leaveBalance: Object, leaveRequests: Array, loans: Array, payslips: Array, leaveTypes: Array, adminLines: { type: Array, default: () => [] }, punch: { type: Object, default: () => ({ enabled: false, record: null }) }, teamLeaves: { type: Array, default: () => [] } });
+const clock = () => router.post(route('hr.me.punch'), {}, { preserveScroll: true });
+const hm = (v) => (v ? String(v).substring(0, 5) : '—');
+const decideTeam = async (r, approve) => {
+    let note = null;
+    if (!approve) {
+        note = await ask(t('hr2_hr_selfservice.reason_for_rejection'), { title: t('hr2_hr_selfservice.reject_the_request'), type: 'textarea', confirmText: t('hr2_hr_selfservice.reject'), danger: true });
+        if (note === null) return;
+    }
+    router.post(route('hr.me.team-leaves.decide', r.id), { approve, note }, { preserveScroll: true });
+};
 const withdraw = async (name, id, message) => {
     if (await confirmAction(message, { confirmText: t('hr2_hr_selfservice.withdraw_the_request'), danger: true })) router.post(route(name, id), {}, { preserveScroll: true });
 };
@@ -32,6 +42,23 @@ const loan = useForm({ amount: 0, monthly_installment: 0, reason: '' });
             <StatCard :label="$t('hr_selfservice.employee_number')" :value="employee.employee_number || '—'" />
             <StatCard :label="$t('hr_selfservice.start_date')" :value="date(employee.hire_date)" />
             <StatCard :label="$t('hr_selfservice.id_residence_expiry')" :value="employee.id_expiry ? `${date(employee.id_expiry)} — ${hijri(employee.id_expiry)}` : '—'" />
+        </div>
+        <div v-if="punch.enabled" class="bg-white border border-slate-200 rounded-2xl p-4 mb-4 text-xs flex flex-wrap items-center justify-between gap-3" data-punch>
+            <div>
+                <h3 class="font-black text-slate-700">{{ $t('hr2_hr_selfservice.my_attendance') }}</h3>
+                <p v-if="punch.record" class="text-slate-500">{{ date(punch.record.date) }} · {{ $t('hr2_hr_selfservice.in_n_out_n', { n0: hm(punch.record.check_in), n1: hm(punch.record.check_out) }) }}<span v-if="punch.record.late_minutes"> · {{ $t('hr2_hr_selfservice.late_n_min', { n0: punch.record.late_minutes }) }}</span></p>
+                <p v-else class="text-slate-400">{{ $t('hr2_hr_selfservice.not_clocked_in_yet') }}</p>
+            </div>
+            <button @click="clock" class="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold">{{ punch.record?.check_in && !punch.record?.check_out ? $t('hr2_hr_selfservice.clock_out') : (punch.record?.check_out ? $t('hr2_hr_selfservice.clock_again') : $t('hr2_hr_selfservice.clock_in')) }}</button>
+            <p v-if="$page.props.errors?.punch" class="w-full text-rose-600">{{ $page.props.errors.punch }}</p>
+        </div>
+        <div v-if="teamLeaves.length" class="bg-white border border-amber-200 rounded-2xl p-4 mb-4 text-xs" data-team-leaves>
+            <h3 class="font-black text-slate-700 mb-2">{{ $t('hr2_hr_selfservice.my_team_requests') }}</h3>
+            <div v-for="r in teamLeaves" :key="r.id" class="py-1 border-b border-slate-50 flex flex-wrap justify-between items-center gap-2">
+                <span><b>{{ r.employee }}</b> — {{ r.type }} <span class="font-mono text-slate-400">{{ date(r.start_date) }} → {{ date(r.end_date) }}</span> <span class="text-slate-500">{{ $t('hr2_hr_selfservice.n_days', { n0: Number(r.days) }) }}</span><span v-if="r.reason" class="block text-slate-500">{{ r.reason }}</span></span>
+                <span class="flex gap-3"><button @click="decideTeam(r, true)" class="text-emerald-600 font-bold">{{ $t('hr2_hr_selfservice.approve') }}</button><button @click="decideTeam(r, false)" class="text-rose-600 font-bold">{{ $t('hr2_hr_selfservice.reject') }}</button></span>
+            </div>
+            <p v-if="$page.props.errors?.leave" class="text-rose-600 mt-1">{{ $page.props.errors.leave }}</p>
         </div>
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
             <div class="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">

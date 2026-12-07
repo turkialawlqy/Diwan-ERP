@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, reactive } from 'vue';
 import { useI18n } from 'vue-i18n';
 import DatePicker from '@/Components/UI/DatePicker.vue';
 import SelectCreate from '@/Components/UI/SelectCreate.vue';
@@ -22,6 +22,10 @@ const decide = async (r, approve) => {
     }
     router.post(route('hr.leaves.decide', r.id), { approve, note }, { preserveScroll: true });
 };
+// An approved leave is cancelled whole, or cut short on the day the employee came back.
+const ending = reactive({ id: null, return_date: '', note: '' });
+const startEnding = (r) => Object.assign(ending, { id: r.id, return_date: '', note: '' });
+const endLeave = () => router.post(route('hr.leaves.end', ending.id), { return_date: ending.return_date || null, note: ending.note || null }, { preserveScroll: true, onSuccess: () => (ending.id = null) });
 const filter = (s) => router.get(route('hr.leaves.index'), { status: s }, { preserveState: true });
 const pay = computed(() => ({ full: t('hr2_hr_leaves.paid'), sick_tiers: t('hr2_hr_leaves.by_sick_leave_tiers'), unpaid: t('hr2_hr_leaves.unpaid') }));
 </script>
@@ -33,16 +37,22 @@ const pay = computed(() => ({ full: t('hr2_hr_leaves.paid'), sick_tiers: t('hr2_
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <div class="lg:col-span-2 bg-white border border-slate-200 rounded-2xl overflow-hidden">
                 <div class="flex gap-2 p-3 border-b border-slate-100 text-xs">
-                    <button v-for="s in ['pending', 'approved', 'rejected', 'all']" :key="s" @click="filter(s)" :class="status === s ? 'bg-slate-800 text-white' : 'bg-slate-50'" class="px-3 py-1 rounded-lg font-bold">{{ { pending: $t('hr2_hr_leaves.pending'), approved: $t('hr2_hr_leaves.approved'), rejected: $t('hr2_hr_leaves.rejected'), all: $t('hr2_hr_leaves.all') }[s] }}</button>
+                    <button v-for="s in ['pending', 'approved', 'rejected', 'cancelled', 'all']" :key="s" @click="filter(s)" :class="status === s ? 'bg-slate-800 text-white' : 'bg-slate-50'" class="px-3 py-1 rounded-lg font-bold">{{ { pending: $t('hr2_hr_leaves.pending'), approved: $t('hr2_hr_leaves.approved'), rejected: $t('hr2_hr_leaves.rejected'), cancelled: $t('hr2_hr_leaves.cancelled'), all: $t('hr2_hr_leaves.all') }[s] }}</button>
                 </div>
                 <div class="overflow-x-auto"><table class="w-full text-xs">
                     <thead class="bg-slate-50 text-slate-500"><tr><th class="text-start px-3 py-2">{{ $t('hr_leaves.employee') }}</th><th class="px-3 py-2">{{ $t('hr_leaves.type') }}</th><th class="px-3 py-2">{{ $t('hr_leaves.from') }}</th><th class="px-3 py-2">{{ $t('hr_leaves.to') }}</th><th class="px-3 py-2">{{ $t('hr_leaves.days') }}</th><th class="px-3 py-2">{{ $t('hr_leaves.status') }}</th><th></th></tr></thead>
                     <tbody>
                         <tr v-for="r in requests.data" :key="r.id" class="border-t border-slate-100">
                             <td class="px-3 py-2">{{ r.employee?.name }}</td><td class="px-3 py-2 text-center">{{ r.type?.name }}</td><td class="px-3 py-2 text-center font-mono">{{ date(r.start_date) }}</td><td class="px-3 py-2 text-center font-mono">{{ date(r.end_date) }}</td><td class="px-3 py-2 text-center">{{ r.days }}</td>
-                            <td class="px-3 py-2 text-center"><StatusBadge :status="r.status" /></td>
-                            <td class="px-3 py-2 text-end whitespace-nowrap"><template v-if="r.status === 'pending' && $can('hr.leaves.approve')"><button @click="decide(r, true)" class="text-emerald-600 font-bold me-2">{{ $t('hr_leaves.approve') }}</button><button @click="decide(r, false)" class="text-rose-600 font-bold">{{ $t('hr_leaves.reject') }}</button></template></td>
+                            <td class="px-3 py-2 text-center"><StatusBadge :status="r.status" /><span v-if="r.awaiting_manager" class="block text-amber-600 mt-0.5">{{ $t('hr2_hr_leaves.awaiting_manager') }}</span><span v-else-if="r.status === 'pending' && r.manager_approved_at" class="block text-emerald-600 mt-0.5">{{ $t('hr2_hr_leaves.manager_approved') }}</span></td>
+                            <td class="px-3 py-2 text-end whitespace-nowrap"><template v-if="r.status === 'pending' && $can('hr.leaves.approve')"><button @click="decide(r, true)" class="text-emerald-600 font-bold me-2">{{ $t('hr_leaves.approve') }}</button><button @click="decide(r, false)" class="text-rose-600 font-bold">{{ $t('hr_leaves.reject') }}</button></template><button v-else-if="r.status === 'approved' && $can('hr.leaves.approve')" @click="startEnding(r)" class="text-slate-500 font-bold">{{ $t('hr2_hr_leaves.cancel_or_early_return') }}</button></td>
                         </tr>
+                        <tr v-if="ending.id && requests.data.some((x) => x.id === ending.id)" class="bg-amber-50/60 border-t border-amber-100"><td colspan="7" class="px-3 py-3">
+                            <p class="font-bold text-slate-700 mb-2">{{ $t('hr2_hr_leaves.end_leave_of_n', { n0: requests.data.find((x) => x.id === ending.id)?.employee?.name }) }}</p>
+                            <div class="flex flex-wrap items-end gap-2"><label class="block"><span class="block text-3xs text-slate-500 mb-1">{{ $t('hr2_hr_leaves.first_day_back') }}</span><DatePicker v-model="ending.return_date" class="rounded-xl border-slate-200 text-xs w-40" /></label><input v-model="ending.note" :placeholder="$t('hr2_hr_leaves.note')" class="rounded-xl border-slate-200 text-xs flex-1 min-w-40" maxlength="300" /><button @click="endLeave" class="px-3 py-2 rounded-xl bg-rose-600 text-white font-bold">{{ ending.return_date ? $t('hr2_hr_leaves.shorten') : $t('hr2_hr_leaves.cancel_whole_leave') }}</button><button @click="ending.id = null" class="px-3 py-2 rounded-xl border border-slate-200 font-bold">{{ $t('hr2_hr_leaves.close') }}</button></div>
+                            <p class="text-3xs text-slate-500 mt-2">{{ $t('hr2_hr_leaves.end_leave_hint') }}</p>
+                            <p v-for="(m, k) in $page.props.errors" :key="k" class="text-rose-600 font-bold mt-1">{{ m }}</p>
+                        </td></tr>
                         <tr v-if="!requests.data.length"><td colspan="7" class="py-8 text-center text-slate-400">{{ $t('ui.no_data') }}</td></tr>
                     </tbody>
                 </table></div>

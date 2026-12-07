@@ -19,7 +19,7 @@ class PartyBalanceReconciler
     public function differences(int $companyId, bool $fix = false): array
     {
         $rows = [];
-        foreach (['customer' => [Customer::class, 1, $this->parties->receivableAccountIds($companyId)], 'supplier' => [Supplier::class, -1, array_filter([$this->map->find('payables', $companyId)])]] as $kind => [$model, $sign, $accounts]) {
+        foreach (['customer' => [Customer::class, 1, $this->parties->receivableAccountIds($companyId)], 'supplier' => [Supplier::class, -1, $this->parties->payableAccountIds($companyId)]] as $kind => [$model, $sign, $accounts]) {
             $ledger = DB::table('journal_entry_lines as l')
                 ->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
                 ->where('e.company_id', $companyId)->whereIn('e.status', [JournalEntry::STATUS_POSTED, JournalEntry::STATUS_REVERSED])

@@ -8,6 +8,7 @@ use App\Models\PurchaseInvoice;
 use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
+use App\Services\Accounting\DocumentPoster;
 use App\Services\Accounting\ExchangeRates;
 use App\Services\Accounting\FiscalCalendar;
 use App\Services\Accounting\PostingService;
@@ -33,6 +34,9 @@ class PurchaseInvoiceChanges
         'landed_costs' => 'تكاليف شحن',
         'goods_receipts' => 'إذن استلام',
         'cheques' => 'شيك',
+        'supplier_payment_allocations' => 'سند صرف موزَّع عليها',
+        'subcontract_certificates' => 'مستخلص مقاول باطن (تُلغى من المشروع)',
+        'project_costs' => 'تكلفة مشروع (تُلغى من المشروع)',
     ];
 
     public function __construct(protected PostingService $posting, protected StockService $stock) {}
@@ -72,27 +76,52 @@ class PurchaseInvoiceChanges
 
         // Goods still held from this bill leave the warehouse again, on the bill's own date
         // (like its reversed entry) while that period is open.
-        $date = app(FiscalCalendar::class)->reversalDate($invoice->invoice_date, $invoice->company_id);
+        $date = app(FiscalCalendar::class)->reversalDate($invoice->invoice_date, $invoice->company_id, $invoice->branch_id ? (int) $invoice->branch_id : null);
+        $difference = 0.0;
         StockMovement::where('source_type', $invoice->getMorphClass())->where('source_id', $invoice->id)->get()
             ->groupBy(fn ($m) => $m->product_id.'|'.$m->warehouse_id.'|'.$m->batch_id)
-            ->each(function ($moves) use ($invoice, $date) {
+            ->each(function ($moves) use ($invoice, $date, &$difference) {
                 $net = round($moves->sum(fn ($m) => (float) $m->quantity), 4);
                 if ($net <= 0) {
                     return;
                 }
                 $first = $moves->first();
-                $this->stock->issue([
+                $released = $this->stock->issue([
                     'product_id' => $first->product_id, 'warehouse_id' => $first->warehouse_id, 'batch_id' => $first->batch_id, 'quantity' => $net,
                     'serials' => $this->serialsStillHeld($invoice, $first->product_id, $first->warehouse_id, $net),
                     'type' => 'purchase_cancel', 'date' => $date, 'source' => $invoice, 'reference' => $invoice->invoice_number,
                 ]);
+                $difference += $this->valueBroughtIn($moves, $net) - $released;
             });
+
+        // The entry reversed above took the goods out of the ledger at the bill's value, while they left the
+        // warehouse at today's cost: the difference is posted so stock value and the inventory account stay equal.
+        // (Its entry is not the bill's own, so a later edit does not reverse it.)
+        if (round($difference, 2) != 0.0) {
+            app(DocumentPoster::class)->stockAdjustment('purchase_invoice_undo', $difference, $date, 'فرق تكلفة إلغاء فاتورة الشراء '.$invoice->invoice_number);
+        }
 
         if ((float) $invoice->remaining_amount > 0) {
             Supplier::whereKey($invoice->supplier_id)->decrement('current_balance', ExchangeRates::toBase((float) $invoice->remaining_amount, (float) ($invoice->exchange_rate ?: 1)));
         }
         SupplierPayment::where('purchase_invoice_id', $invoice->id)->delete();
         $invoice->items()->delete();
+    }
+
+    /** The value the bill's latest receipt of these goods entered stock with (earlier ones were undone by earlier edits). */
+    protected function valueBroughtIn($moves, float $quantity): float
+    {
+        $value = 0.0;
+        foreach ($moves->where('quantity', '>', 0)->sortByDesc('id') as $move) {
+            if ($quantity <= 0) {
+                break;
+            }
+            $take = min($quantity, (float) $move->quantity);
+            $value += (float) $move->total_cost * $take / (float) $move->quantity;
+            $quantity -= $take;
+        }
+
+        return round($value, 2);
     }
 
     /** @return list<string> the serial numbers this bill brought in, when all of them are still in the warehouse */

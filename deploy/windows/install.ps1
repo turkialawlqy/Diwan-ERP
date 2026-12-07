@@ -20,7 +20,8 @@
 .NOTES
     Options (environment variables): DIWAN_DIR (C:\Diwan), DIWAN_PORT (8000),
     DIWAN_PACKAGE (path or URL of diwan-erp.zip).
-    What the window shows also goes to logs\install.log (C:\Diwan\logs\install.log).
+    What the window shows also goes to logs\install.log (C:\Diwan\logs\install.log); when a run
+    fails, logs\install-error.txt says at which step and why (never a password).
     The last line marks the end of the file: Diwan-Setup.bat runs only a complete download.
     The functions are tested on Windows by tests/windows (Pester, CI "Windows installer").
 #>
@@ -46,13 +47,36 @@ $DbService = 'DiwanDB'
 $Workers = 6
 $LogFile = Join-Path $Logs 'install.log'
 
-function Step($n, $text) { Write-Host ''; Write-Host "==> [$n/9] $text" -ForegroundColor Cyan }
+$ErrorReport = Join-Path $Logs 'install-error.txt'
+$script:CurrentStep = 'Starting'
+$script:Reported = $false
+
+function Step($n, $text) { $script:CurrentStep = "$n/9 $text"; Write-Host ''; Write-Host "==> [$n/9] $text" -ForegroundColor Cyan }
 function Ok($text) { Write-Host "    OK  $text" -ForegroundColor Green }
 function Warn($text) { Write-Host "    !   $text" -ForegroundColor Yellow }
+# Why the run stopped, in a small file of its own beside the full log: the step, the reason and this computer. Never a password.
+function Write-FailureReport($text) {
+    try {
+        $os = [Environment]::OSVersion.Version
+        $lines = @(
+            "Diwan setup did not finish.",
+            "When:    $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')",
+            "Step:    $($script:CurrentStep)",
+            "Reason:  $text",
+            "Windows: $($os.Major).$($os.Minor) build $($os.Build)",
+            "Folder:  $Root",
+            "Log:     $LogFile",
+            'Running Diwan-Setup.bat again is safe: it keeps the database, the settings and the uploaded files.'
+        )
+        [IO.File]::WriteAllText($ErrorReport, ($lines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
+    } catch { }
+}
 function Fail($text) {
     Write-Host ''
     Write-Host "    ERROR: $text" -ForegroundColor Red
     Write-Host "    Take a screenshot of this window (or send $LogFile) to ask for help, then run Diwan-Setup.bat again (it is safe to repeat)." -ForegroundColor Red
+    $script:Reported = $true
+    Write-FailureReport $text
     throw $text
 }
 
@@ -88,6 +112,104 @@ function Random-Secret($length) {
 
 function Port-Free($port) {
     -not (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)
+}
+
+# ------------------------------------------------------------------ diagnosis
+# Is $path a file inside $folder? (Diwan's own programs all live under its folder.)
+function Test-UnderFolder($path, $folder) {
+    if (-not $path -or -not $folder) { return $false }
+    return ([string]$path).StartsWith(([string]$folder).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+
+# The programs listening on $port: id, name and file of each.
+function Get-PortOwners($port) {
+    $ids = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique)
+    foreach ($id in $ids) {
+        $process = Get-Process -Id $id -ErrorAction SilentlyContinue
+        $name = 'a Windows component'
+        $file = ''
+        if ($process) { $name = $process.ProcessName; try { $file = [string]$process.Path } catch { } }
+        New-Object PSObject -Property @{ Id = $id; Name = $name; Path = $file }
+    }
+}
+
+# Those of them that are not Diwan's (not under $folder): a program of someone else holds the port.
+function Get-ForeignPortOwners($port, $folder) {
+    @(Get-PortOwners $port | Where-Object { -not (Test-UnderFolder $_.Path $folder) })
+}
+
+function Format-PortOwners($owners) {
+    (@($owners) | ForEach-Object { if ($_.Path) { "$($_.Name) (PID $($_.Id), $($_.Path))" } else { "$($_.Name) (PID $($_.Id))" } }) -join ', '
+}
+
+# The first port from $start with $count free ports in a row.
+function Find-FreePort($start, $count) {
+    for ($port = [int]$start; $port -lt 65000; $port++) {
+        $free = $true
+        for ($i = 0; $i -lt $count; $i++) { if (-not (Port-Free ($port + $i))) { $free = $false; $port += $i; break } }
+        if ($free) { return $port }
+    }
+    throw "No $count free port(s) from $start."
+}
+
+# Stops Diwan's own web server, PHP workers, queue and scheduler: only programs that run from $folder,
+# never a caddy.exe or php.exe of another program on this computer (XAMPP, Laragon, a developer's PHP).
+function Stop-DiwanProcesses($folder) {
+    $stopped = 0
+    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { @('caddy.exe', 'php-cgi.exe', 'php.exe') -contains $_.Name -and (Test-UnderFolder $_.ExecutablePath $folder) } |
+        Where-Object { $_.Name -ne 'php.exe' -or $_.CommandLine -match 'queue:work|schedule:work' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $stopped++ }
+    return $stopped
+}
+
+# A file with passwords is for administrators and Windows itself (Diwan runs as SYSTEM), not for every user of the computer.
+function Protect-SecretFile($path) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    $ErrorActionPreference = 'Continue'
+    & $icacls $path /inheritance:r /grant:r '*S-1-5-32-544:(F)' '*S-1-5-18:(F)' 2>$null | Out-Null
+    return ($LASTEXITCODE -eq 0)
+}
+
+# The last lines of a log, for the window and install.log ('' when there is no such file).
+function Get-LogTail($path, $lines) {
+    if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return '' }
+    try { return ((Get-Content -LiteralPath $path -Tail $lines -ErrorAction Stop) -join "`r`n") } catch { return '' }
+}
+
+# '' when php.exe runs, else why it does not (the usual causes: an interrupted download, an antivirus, the Visual C++ runtime).
+function Test-PhpRuns($phpExe) {
+    if (-not (Test-Path -LiteralPath $phpExe -PathType Leaf)) { return 'php.exe is missing.' }
+    $ErrorActionPreference = 'Continue'
+    $output = ''
+    try { $output = (& $phpExe -n -r 'echo PHP_VERSION;' 2>&1 | Out-String).Trim() } catch { return "php.exe did not start: $(($_.Exception.Message -replace '(?s)\s*At line:.*$', '').Trim())" }
+    if ($LASTEXITCODE -ne 0) { return "php.exe ended with code $LASTEXITCODE. $output".Trim() }
+    if ($output -notmatch '^\d+\.\d+\.\d+') { return "php.exe answered something unexpected: $output" }
+    if ([version]($output -replace '^(\d+\.\d+\.\d+).*$', '$1') -lt [version]'8.2.0') { return "PHP $output is too old (8.2 or newer is needed)." }
+    return ''
+}
+
+# Why Diwan does not answer on $port, in plain words: who holds the port, which of its programs run, what it answered.
+function Get-WebDiagnosis($port, $folder, $status, $webLog, $appLog) {
+    $found = @()
+    $foreign = @(Get-ForeignPortOwners $port $folder)
+    $running = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { Test-UnderFolder $_.ExecutablePath $folder })
+    $caddy = @($running | Where-Object { $_.Name -eq 'caddy.exe' }).Count
+    $workers = @($running | Where-Object { $_.Name -eq 'php-cgi.exe' }).Count
+    if ($foreign.Count) {
+        $found += "Port $port is used by another program: $(Format-PortOwners $foreign). Close it (or stop its service), then run Diwan-Setup.bat again."
+    } elseif (-not $caddy) {
+        $found += "The web server (caddy.exe) is not running: an antivirus may have blocked it, or it stopped on an error (see $webLog)."
+    } elseif (Port-Free $port) {
+        $found += "The web server runs but does not listen on port $port (see $webLog)."
+    }
+    if (-not $workers) { $found += 'No PHP worker (php-cgi.exe) is running: an antivirus may have blocked it.' }
+    if ($status -ge 500) { $found += "Diwan answered with error $status (see $appLog)." }
+    elseif ($status -eq 404) { $found += "Something answers on port $port, but it is not Diwan (error 404)." }
+    elseif ($status) { $found += "Diwan answered with code $status instead of 200." }
+    if (-not $found.Count) { $found += "Diwan did not answer in time on port $port (a slow computer or an antivirus scan); run Diwan-Setup.bat again." }
+    return ($found -join ' ')
 }
 
 # Directory junction (no developer mode needed, unlike symbolic links).
@@ -367,6 +489,22 @@ function Install-Shortcuts($url, $desktop, $programs, $toolsScript, $powershell,
     return $failed.ToArray()
 }
 
+# An error nobody expected (a download that fails, a Windows command that refuses) also says at which step it happened,
+# goes to logs\install-error.txt and ends the run with code 1: Diwan-Setup.bat then says a run again is safe.
+trap {
+    if (-not $script:Reported) {
+        $where = ''
+        if ($_.InvocationInfo -and $_.InvocationInfo.ScriptLineNumber) { $where = " (line $($_.InvocationInfo.ScriptLineNumber))" }
+        $reason = "$($_.Exception.Message)$where"
+        Write-Host ''
+        Write-Host "    ERROR at step $($script:CurrentStep): $reason" -ForegroundColor Red
+        Write-Host "    Take a screenshot of this window (or send $LogFile) to ask for help, then run Diwan-Setup.bat again (it is safe to repeat)." -ForegroundColor Red
+        Write-FailureReport $reason
+    }
+    try { Stop-Transcript | Out-Null } catch { }
+    exit 1
+}
+
 # ------------------------------------------------------------------ checks
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -392,8 +530,20 @@ if ([Environment]::OSVersion.Version.Build -lt 17763) { Fail 'Diwan needs Window
 $drive = (Get-Item ([IO.Path]::GetPathRoot($Root))).PSDrive
 if ($drive.Free -lt 3GB) { Fail "Less than 3 GB free on drive $($drive.Name):. Free some space, then try again." }
 foreach ($d in @($Root, $Bin, $Shared, $Releases, $Scripts, $Logs, $DataDir)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+# The folder takes files (a read-only or protected folder, a disk that is full or failing).
+$probe = Join-Path $Logs 'write-test.tmp'
+try { [IO.File]::WriteAllText($probe, 'ok'); Remove-Item -LiteralPath $probe -Force }
+catch { Fail "Windows does not let the installer write in $Root ($($_.Exception.Message)). Choose another folder (DIWAN_DIR) or check the disk and its antivirus protection." }
+# Diwan starts with Windows through the Task Scheduler, and its database is a Windows service.
+$scheduler = Get-Service -Name 'Schedule' -ErrorAction SilentlyContinue
+if (-not $scheduler -or $scheduler.Status -ne 'Running') { Fail 'The Windows service "Task Scheduler" is not running: Diwan cannot start with Windows without it. Start it (services.msc), then try again.' }
+$dbServiceInfo = Get-CimInstance Win32_Service -Filter "Name = '$DbService'" -ErrorAction SilentlyContinue
+if ($dbServiceInfo -and $dbServiceInfo.PathName -and ($dbServiceInfo.PathName.IndexOf($Root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -lt 0)) {
+    Fail "A database service $DbService of another Diwan folder is on this computer ($($dbServiceInfo.PathName)). Run the setup with that folder (DIWAN_DIR), or uninstall it first from Start menu > Diwan ERP."
+}
 
 $config = @{}
+$firstInstall = -not (Test-Path $ConfigFile)
 if (Test-Path $ConfigFile) {
     $saved = Get-Content $ConfigFile -Raw | ConvertFrom-Json
     $saved.PSObject.Properties | ForEach-Object { $config[$_.Name] = $_.Value }
@@ -401,8 +551,27 @@ if (Test-Path $ConfigFile) {
 if (-not $config.port) {
     $port = 8000
     if ($env:DIWAN_PORT) { $port = [int]$env:DIWAN_PORT }
+    $wanted = $port
     while (-not (Port-Free $port)) { $port++ }
+    if ($port -ne $wanted) { Warn "Port $wanted is used by $(Format-PortOwners (Get-PortOwners $wanted)): Diwan takes port $port instead." }
     $config.port = $port
+} else {
+    # A run again keeps the address the office already uses. Diwan's own web server may hold the port; another program may not.
+    $foreign = @(Get-ForeignPortOwners $config.port $Root)
+    if ($foreign.Count) {
+        Fail "Port $($config.port), the one Diwan uses on this computer, is now used by another program: $(Format-PortOwners $foreign). Close that program (or stop its service), then run Diwan-Setup.bat again."
+    }
+}
+# The PHP workers listen on $Workers ports in a row, on this computer only. Earlier installs used 9001 and up.
+if (-not $config.cgi_port) {
+    $config.cgi_port = 9001
+    if ($firstInstall) { $config.cgi_port = Find-FreePort 9001 $Workers }
+}
+$busy = @(0..($Workers - 1) | ForEach-Object { Get-ForeignPortOwners ([int]$config.cgi_port + $_) $Root })
+if ($busy.Count) {
+    $moved = Find-FreePort ([int]$config.cgi_port + $Workers) $Workers
+    Warn "Ports $($config.cgi_port)-$([int]$config.cgi_port + $Workers - 1) of the PHP workers are used by $(Format-PortOwners $busy): they move to $moved-$($moved + $Workers - 1)."
+    $config.cgi_port = $moved
 }
 if (-not $config.db_port) {
     $dbPort = 3306
@@ -413,6 +582,7 @@ if (-not $config.db_root_password) { $config.db_root_password = Random-Secret 24
 if (-not $config.db_password) { $config.db_password = Random-Secret 24 }
 if (-not $config.backup_password) { $config.backup_password = Random-Secret 32 }
 $config | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8
+if (-not (Protect-SecretFile $ConfigFile)) { Warn "Could not restrict $ConfigFile to administrators; it holds the database passwords." }
 Ok "Folder $Root, port $($config.port)"
 
 # ------------------------------------------------------------------ runtime
@@ -429,15 +599,31 @@ Ok 'Visual C++ is ready.'
 # ------------------------------------------------------------------ PHP
 Step 3 'PHP 8.3'
 $phpExe = Join-Path $PhpDir 'php.exe'
-if (-not (Test-Path $phpExe)) {
+function Install-Php($destination) {
     $index = Invoke-RestMethod -UseBasicParsing -UserAgent 'Diwan-Installer' -Uri 'https://downloads.php.net/~windows/releases/releases.json'
     $build83 = $index.'8.3'.'nts-vs16-x64'.zip
     $phpZip = Join-Path $env:TEMP 'php.zip'
     Download "https://downloads.php.net/~windows/releases/$($build83.path)" $phpZip
     if ((Get-FileHash $phpZip -Algorithm SHA256).Hash -ne $build83.sha256.ToUpper()) { Fail 'The PHP download is corrupted. Try again.' }
-    Expand-Zip $phpZip $PhpDir
+    Expand-Zip $phpZip $destination
     Remove-Item $phpZip -Force
 }
+$phpIsNew = -not (Test-Path $phpExe)
+if ($phpIsNew) { Install-Php $PhpDir }
+$phpProblem = Test-PhpRuns $phpExe
+if ($phpProblem -and -not $phpIsNew) {
+    # What an interrupted earlier run or an antivirus leaves: the programs that use it stop, and PHP is downloaded again.
+    Warn "The PHP in $PhpDir does not run ($phpProblem): downloading it again."
+    foreach ($t in @('Diwan Web', 'Diwan Worker')) { Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue }
+    Stop-DiwanProcesses $Root | Out-Null
+    $brokenPhp = "$PhpDir.damaged"
+    if (Test-Path $brokenPhp) { Remove-Item -LiteralPath $brokenPhp -Recurse -Force }
+    Move-Item -LiteralPath $PhpDir -Destination $brokenPhp
+    Install-Php $PhpDir
+    $phpProblem = Test-PhpRuns $phpExe
+    if (-not $phpProblem) { Remove-Item -LiteralPath $brokenPhp -Recurse -Force -ErrorAction SilentlyContinue }
+}
+if ($phpProblem) { Fail "PHP does not run on this computer: $phpProblem Check that an antivirus did not block or remove files in $PhpDir, then run Diwan-Setup.bat again." }
 $caBundle = Join-Path $Bin 'cacert.pem'
 if (-not (Test-Path $caBundle)) { Download 'https://curl.se/ca/cacert.pem' $caBundle }
 
@@ -492,7 +678,14 @@ if ((Test-Path $myIni) -and -not (Select-String -Path $myIni -Pattern '^bind-add
     Restart-Service $DbService -ErrorAction SilentlyContinue
 }
 Set-Service $DbService -StartupType Automatic
-Start-Service $DbService
+try { Start-Service $DbService }
+catch {
+    $dbLog = Get-ChildItem -LiteralPath $DataDir -Filter '*.err' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $dbPortOwners = @(Get-ForeignPortOwners $config.db_port $Root)
+    if ($dbLog) { Write-Host (Get-LogTail $dbLog.FullName 25) -ForegroundColor DarkGray }
+    if ($dbPortOwners.Count) { Fail "The database service $DbService did not start: its port $($config.db_port) is used by another program: $(Format-PortOwners $dbPortOwners). Close it, then run Diwan-Setup.bat again." }
+    Fail "The database service $DbService did not start ($($_.Exception.Message)). Its last messages are above$(if ($dbLog) { " and in $($dbLog.FullName)" }). Your data in $DataDir was not touched."
+}
 function Invoke-Db($query) {
     # Native stderr redirected under 'Stop' would end the script on the first error line (PowerShell 5.1).
     $ErrorActionPreference = 'Continue'
@@ -505,7 +698,7 @@ for ($i = 0; $i -lt 30; $i++) {
     if ($LASTEXITCODE -eq 0) { $ready = $true; break }
     Start-Sleep -Seconds 2
 }
-if (-not $ready) { Fail 'The database did not start.' }
+if (-not $ready) { Fail "The database runs but does not accept the installer's password. If $ConfigFile was replaced or edited, put back the one that belongs to $DataDir (the passwords are also in $Root\secrets.txt)." }
 Invoke-Db ("CREATE DATABASE IF NOT EXISTS diwan CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; " +
     "CREATE USER IF NOT EXISTS 'diwan'@'localhost' IDENTIFIED BY '$($config.db_password)'; " +
     "CREATE USER IF NOT EXISTS 'diwan'@'127.0.0.1' IDENTIFIED BY '$($config.db_password)'; " +
@@ -598,6 +791,7 @@ if (-not (Test-Path $envFile)) {
     $text = $text.Replace('__MYSQLDUMP__', "'$dumpExe'").Replace('__MYSQL__', "'$dbCli'")
     Write-Utf8 $envFile $text
 }
+Protect-SecretFile $envFile | Out-Null
 # Linking a single file needs developer mode: each release gets a copy, refreshed on update and restart.
 Copy-Item $envFile (Join-Path $release '.env') -Force
 Push-Location $release
@@ -606,8 +800,9 @@ try {
         & $phpExe artisan key:generate --force | Out-Null
         Copy-Item (Join-Path $release '.env') $envFile -Force
     }
+    Protect-SecretFile (Join-Path $release '.env') | Out-Null
     & $phpExe artisan migrate --force --seed
-    if ($LASTEXITCODE -ne 0) { Fail 'Could not create the database tables.' }
+    if ($LASTEXITCODE -ne 0) { Fail "Could not create the database tables (the reason is above; more in $sharedStorage\logs\laravel.log)." }
     & $phpExe artisan optimize | Out-Null
     Configure-Sync $phpExe $release $envFile $myIni $DbService
 } finally { Pop-Location }
@@ -615,6 +810,7 @@ Set-Junction $Current $release
 Write-Utf8 (Join-Path $Root 'secrets.txt') (
     "Diwan ERP - keep these passwords somewhere safe, outside this computer.`r`n" +
     "DB_ROOT_PASSWORD=$($config.db_root_password)`r`nDB_PASSWORD=$($config.db_password)`r`nBACKUP_PASSWORD=$($config.backup_password)`r`n")
+Protect-SecretFile (Join-Path $Root 'secrets.txt') | Out-Null
 Ok "Ready. Passwords saved in $Root\secrets.txt"
 
 # ------------------------------------------------------------------ background tasks
@@ -622,7 +818,8 @@ Step 7 'Starting Diwan automatically with Windows'
 $caddyExe = Join-Path $Bin 'caddy.exe'
 $caddyVersion = Initialize-Caddy $caddyExe
 Ok "Web server: Caddy $caddyVersion ($caddyExe)"
-$upstreams = (1..$Workers | ForEach-Object { "127.0.0.1:$(9000 + $_)" }) -join ' '
+$cgiFirst = [int]$config.cgi_port
+$upstreams = (0..($Workers - 1) | ForEach-Object { "127.0.0.1:$($cgiFirst + $_)" }) -join ' '
 $publicDir = (Join-Path $Current 'public').Replace('\', '/')
 $caddyLog = (Join-Path $Logs 'web.log').Replace('\', '/')
 Write-Utf8 (Join-Path $Root 'Caddyfile') @"
@@ -654,7 +851,7 @@ while (`$true) {
     if (-not `$caddy -or `$caddy.HasExited) {
         `$caddy = Start-Process -FilePath '$caddyExe' -ArgumentList 'run', '--config', '$(Join-Path $Root 'Caddyfile')', '--adapter', 'caddyfile' -WorkingDirectory '$Root' -WindowStyle Hidden -PassThru
     }
-    foreach (`$port in $(9001)..$(9000 + $Workers)) {
+    foreach (`$port in $($cgiFirst)..$($cgiFirst + $Workers - 1)) {
         `$p = `$cgi[`$port]
         if (-not `$p -or `$p.HasExited) {
             `$cgi[`$port] = Start-Process -FilePath '$(Join-Path $PhpDir 'php-cgi.exe')' -ArgumentList '-b', "127.0.0.1:`$port" -WorkingDirectory '$Current' -WindowStyle Hidden -PassThru
@@ -689,9 +886,11 @@ foreach ($t in @('Diwan Web', 'Diwan Worker', 'Diwan Update', 'Diwan Remote Acce
     Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue
 }
-Get-Process caddy, php-cgi -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Get-CimInstance Win32_Process -Filter "Name = 'php.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -match 'queue:work|schedule:work' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+# Only Diwan's own programs (those under $Root): a caddy or PHP of another program on this computer keeps running.
+Stop-DiwanProcesses $Root | Out-Null
+# The port is Diwan's again, or still free: nothing else took it while the installation ran.
+$foreign = @(Get-ForeignPortOwners $config.port $Root)
+if ($foreign.Count) { Fail "Port $($config.port) is used by another program: $(Format-PortOwners $foreign). Close it (or stop its service), then run Diwan-Setup.bat again." }
 function Register-DiwanTask($name, $script, $trigger) {
     $action = New-ScheduledTaskAction -Execute $psExe -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`""
     Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $system -Settings $forever | Out-Null
@@ -704,12 +903,27 @@ $onDemand = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minu
 Register-ScheduledTask -TaskName 'Diwan Remote Access' -Action (New-ScheduledTaskAction -Execute $psExe -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $Current 'deploy\windows\remote-access.ps1')`"") -Principal $system -Settings $onDemand | Out-Null
 Start-ScheduledTask -TaskName 'Diwan Web'
 Start-ScheduledTask -TaskName 'Diwan Worker'
+# The answer test: Diwan's own health page must answer 200 on its port, through the web server and a PHP worker.
 $up = $false
+$lastStatus = 0
 for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Seconds 2
-    try { if ((Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$($config.port)/up" -TimeoutSec 10).StatusCode -eq 200) { $up = $true; break } } catch { }
+    try {
+        $lastStatus = [int](Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$($config.port)/up" -TimeoutSec 10).StatusCode
+        if ($lastStatus -eq 200) { $up = $true; break }
+    } catch {
+        $lastStatus = 0
+        if ($_.Exception.Response) { try { $lastStatus = [int]$_.Exception.Response.StatusCode } catch { } }
+    }
 }
-if (-not $up) { Fail "Diwan did not answer on port $($config.port). See $Logs\web.log" }
+if (-not $up) {
+    $appLog = Join-Path $sharedStorage 'logs\laravel.log'
+    foreach ($log in @((Join-Path $Logs 'web.log'), $appLog)) {
+        $tail = Get-LogTail $log 15
+        if ($tail) { Write-Host "    ---- last lines of $log" -ForegroundColor DarkGray; Write-Host $tail -ForegroundColor DarkGray }
+    }
+    Fail (Get-WebDiagnosis $config.port $Root $lastStatus (Join-Path $Logs 'web.log') $appLog)
+}
 Ok 'Diwan is running, and starts with Windows even before anyone logs in. It updates itself daily at 3:30 AM.'
 
 # ------------------------------------------------------------------ office network
@@ -746,6 +960,8 @@ if ($missingShortcuts.Count -gt 0) { Write-Host '   Some shortcuts are missing: 
 Write-Host "   Log of this installation: $LogFile"
 Write-Host '======================================================' -ForegroundColor Green
 try { Start-Process $url } catch { Warn "Could not open the browser ($($_.Exception.Message)): open $url in it." }
+# The report of an earlier run that failed is no longer true.
+if (Test-Path -LiteralPath $ErrorReport) { Remove-Item -LiteralPath $ErrorReport -Force -ErrorAction SilentlyContinue }
 try { Stop-Transcript | Out-Null } catch { }
 exit 0
 # Diwan-Setup.bat runs a downloaded installer only when its last line, the one below, arrived.

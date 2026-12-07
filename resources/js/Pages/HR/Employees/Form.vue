@@ -17,9 +17,9 @@ const form = useForm({
     phone: e.phone || '', email: e.email || '', job_title: e.job_title || '', profession: e.profession || '', department_id: e.department_id || '', position_id: e.position_id || '',
     manager_id: e.manager_id || '', branch_id: e.branch_id || '', shift_id: e.shift_id || '', cost_center_id: e.cost_center_id || '', user_id: e.user_id || '',
     hire_date: d(e.hire_date), contract_type: e.contract_type || 'unlimited', contract_end: d(e.contract_end), probation_end: d(e.probation_end),
-    labour_cost_rate: e.labour_cost_rate ?? '', basic_salary: e.basic_salary ?? 0, housing_allowance: e.housing_allowance ?? 0, transport_allowance: e.transport_allowance ?? 0, other_allowances: e.other_allowances ?? 0,
+    labour_cost_rate: e.labour_cost_rate ?? '', overtime_hourly_rate: e.overtime_hourly_rate ?? '', basic_salary: e.basic_salary ?? 0, housing_allowance: e.housing_allowance ?? 0, transport_allowance: e.transport_allowance ?? 0, other_allowances: e.other_allowances ?? 0,
     gosi_registered: e.gosi_registered ?? true, gosi_number: e.gosi_number || '', gosi_join_date: d(e.gosi_join_date), annual_leave_days: e.annual_leave_days || 21, leave_opening_balance: e.leave_opening_balance ?? 0,
-    bank_name: e.bank_name || '', bank_code: e.bank_code || '', iban: e.iban || '', status: e.status || 'active', notes: e.notes || '',
+    bank_name: e.bank_name || '', bank_code: e.bank_code || '', iban: e.iban || '', status: e.status || 'active', termination_date: d(e.termination_date), termination_reason: e.termination_reason || '', notes: e.notes || '',
     salary_effective_date: today(), salary_change_reason: '',
 });
 useUnsavedGuard(form);
@@ -51,7 +51,7 @@ const input = 'w-full rounded-xl border-slate-200 text-xs';
                     <Field :label="$t('hr_employees_form.date_of_birth')"><DatePicker v-model="form.birth_date" :class="input" /></Field>
                     <Field :label="$t('hr_employees_form.mobile')"><input v-model="form.phone" :class="input" /></Field>
                     <Field :label="$t('hr_employees_form.email')" :error="form.errors.email" class="md:col-span-2"><input v-model="form.email" :class="input" /></Field>
-                    <Field :label="$t('hr_employees_form.user_account_for_self_service')" class="md:col-span-2"><select v-model="form.user_id" :class="input"><option value="">—</option><option v-for="u in users" :key="u.id" :value="u.id">{{ u.name }} ({{ u.email }})</option></select></Field>
+                    <Field :label="$t('hr_employees_form.user_account_for_self_service')" class="md:col-span-2" :error="form.errors.user_id"><select v-model="form.user_id" :class="input"><option value="">—</option><option v-for="u in users" :key="u.id" :value="u.id">{{ u.name }} ({{ u.email }})</option></select></Field>
                 </div>
             </div>
             <div class="bg-white border border-slate-200 rounded-2xl p-4">
@@ -69,7 +69,9 @@ const input = 'w-full rounded-xl border-slate-200 text-xs';
                     <Field :label="$t('hr_employees_form.contract_type')"><select v-model="form.contract_type" :class="input"><option value="unlimited">{{ $t('hr_employees_form.open_ended') }}</option><option value="limited">{{ $t('hr_employees_form.fixed_term') }}</option></select></Field>
                     <Field :label="$t('hr_employees_form.contract_end')" :error="form.errors.contract_end"><DatePicker v-model="form.contract_end" :class="input" /></Field>
                     <Field :label="$t('hr_employees_form.probation_end')"><DatePicker v-model="form.probation_end" :class="input" /></Field>
-                    <Field :label="$t('hr_employees_form.status')"><select v-model="form.status" :class="input"><option value="active">{{ $t('hr_employees_form.active') }}</option><option value="on_leave">{{ $t('hr_employees_form.on_leave') }}</option><option value="suspended">{{ $t('hr_employees_form.suspended') }}</option><option value="terminated">{{ $t('hr_employees_form.service_ended') }}</option></select></Field>
+                    <Field :label="$t('hr_employees_form.status')" :error="form.errors.status"><select v-model="form.status" :class="input"><option value="active">{{ $t('hr_employees_form.active') }}</option><option value="on_leave">{{ $t('hr_employees_form.on_leave') }}</option><option value="suspended">{{ $t('hr_employees_form.suspended') }}</option><option value="terminated">{{ $t('hr_employees_form.service_ended') }}</option></select></Field>
+                    <Field v-if="form.status === 'terminated'" :label="$t('hr_employees_form.service_end_date')" :hint="$t('hr_employees_form.service_end_date_hint')" :error="form.errors.termination_date"><DatePicker v-model="form.termination_date" :class="input" /></Field>
+                    <Field v-if="form.status === 'terminated'" :label="$t('hr_employees_form.service_end_reason')"><input v-model="form.termination_reason" :class="input" maxlength="255" /></Field>
                 </div>
             </div>
             <div v-if="$can('hr.salaries.view')" class="bg-white border border-slate-200 rounded-2xl p-4">
@@ -77,6 +79,7 @@ const input = 'w-full rounded-xl border-slate-200 text-xs';
                 <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
                     <Field :label="$t('hr_employees_form.basic_salary')" :error="form.errors.basic_salary"><input v-model.number="form.basic_salary" type="text" inputmode="decimal" data-num step="0.01" :class="input" class="font-mono" /></Field>
                     <Field :label="$t('hr_employees_form.hourly_labor_cost_work_orders')" :error="form.errors.labour_cost_rate" :hint="$t('hr_employees_form.internal_cost_for_profit_margin')"><input v-model="form.labour_cost_rate" type="text" inputmode="decimal" data-num :class="input" class="font-mono" data-labour-rate /></Field>
+                    <Field :label="$t('hr_employees_form.overtime_hourly_rate')" :error="form.errors.overtime_hourly_rate" :hint="$t('hr_employees_form.overtime_hourly_rate_hint')"><input v-model="form.overtime_hourly_rate" type="text" inputmode="decimal" data-num :class="input" class="font-mono" /></Field>
                     <Field :label="$t('hr_employees_form.housing_allowance')"><input v-model.number="form.housing_allowance" type="text" inputmode="decimal" data-num step="0.01" :class="input" class="font-mono" /></Field>
                     <Field :label="$t('hr_employees_form.transport_allowance')"><input v-model.number="form.transport_allowance" type="text" inputmode="decimal" data-num step="0.01" :class="input" class="font-mono" /></Field>
                     <Field :label="$t('hr_employees_form.other_allowances')" :hint="$t('hr2_hr_employees_form.total_n', { n0: money(total()) })"><input v-model.number="form.other_allowances" type="text" inputmode="decimal" data-num step="0.01" :class="input" class="font-mono" /></Field>

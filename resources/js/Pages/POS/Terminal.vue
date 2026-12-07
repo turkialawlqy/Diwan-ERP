@@ -372,8 +372,12 @@ const generateReceiptQr = async (qrString) => {
     }
 };
 
+// A receipt prints through the company's receipt template (its PDF). Only a sale kept on this device while the link is down,
+// which the server does not have yet, prints the slip shown here; it prints through the template once it is sent.
 const printReceipt = () => {
-    window.print();
+    const order = latestOrder.value;
+    if (order?.id && !order.offline) return window.open(route('pos.order.receipt', order.id), '_blank');
+    window.print(); // offline-receipt
 };
 
 // Close Session Form

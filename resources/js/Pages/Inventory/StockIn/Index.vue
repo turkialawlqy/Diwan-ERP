@@ -46,7 +46,7 @@ const tone = { pending: 'bg-amber-50 text-amber-700 border-amber-200', completed
                     <tr v-if="!drafts.data.length"><td colspan="6" class="px-4 py-8 text-center text-slate-400">{{ $t('stockin.empty') }}</td></tr>
                 </tbody>
             </table>
-            <Pagination :links="drafts.links" />
+            <Pagination :paginator="drafts" />
         </div>
     </AppLayout>
 </template>

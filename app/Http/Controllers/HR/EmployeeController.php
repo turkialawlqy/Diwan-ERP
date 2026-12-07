@@ -13,6 +13,7 @@ use App\Models\EmployeeDocument;
 use App\Models\EmployeeLoan;
 use App\Models\EmployeePayItem;
 use App\Models\EmployeeSalaryChange;
+use App\Models\EndOfServiceSettlement;
 use App\Models\JobPosition;
 use App\Models\Nationality;
 use App\Models\Payroll;
@@ -47,7 +48,7 @@ class EmployeeController extends Controller
             ->orderBy('name')->paginate($this->perPage($request))->withQueryString();
 
         if (! $canSalaries) {
-            $employees->getCollection()->each->makeHidden(['basic_salary', 'housing_allowance', 'transport_allowance', 'other_allowances', 'total_salary', 'iban']);
+            $employees->getCollection()->each->makeHidden(self::SALARY_FIELDS);
         }
 
         $soon = now()->addDays(60);
@@ -147,7 +148,7 @@ class EmployeeController extends Controller
     public function storeDocument(Request $request, Employee $employee)
     {
         $validated = $request->validate([
-            'type' => 'required|in:iqama,passport,contract,medical_insurance,driving_license,certificate,other',
+            'type' => 'required|in:'.implode(',', EmployeeDocument::TYPES),
             'number' => 'nullable|string|max:100',
             'issue_date' => 'nullable|date',
             'expiry_date' => 'nullable|date',
@@ -228,7 +229,7 @@ class EmployeeController extends Controller
     }
 
     /** Pay and bank details only users with hr.salaries.view may see or change. */
-    public const SALARY_FIELDS = ['basic_salary', 'housing_allowance', 'transport_allowance', 'other_allowances', 'total_salary', 'iban', 'bank_name', 'bank_code', 'payItems', 'loans', 'salaryChanges'];
+    public const SALARY_FIELDS = ['basic_salary', 'housing_allowance', 'transport_allowance', 'other_allowances', 'total_salary', 'iban', 'bank_name', 'bank_code', 'labour_cost_rate', 'overtime_hourly_rate', 'eos_opening_provision', 'payItems', 'loans', 'salaryChanges'];
 
     protected function validated(Request $request, ?Employee $employee = null): array
     {
@@ -239,9 +240,10 @@ class EmployeeController extends Controller
             'employee_number' => ['nullable', 'string', 'max:30', Rule::unique('employees')->where('company_id', $companyId)->ignore($employee?->id)],
             'name' => 'required|string|max:255',
             // Must be one of the company's active nationalities (when it keeps such a list).
-            'nationality' => ['required', 'string', 'size:2', function ($attribute, $value, $fail) {
+            'nationality' => ['required', 'string', 'size:2', function ($attribute, $value, $fail) use ($employee) {
+                // The nationality the employee already has stays valid after it was switched off for new files.
                 $has = Nationality::where('is_active', true);
-                if ($has->exists() && ! (clone $has)->where('code', strtoupper((string) $value))->exists()) {
+                if (strtoupper((string) $value) !== strtoupper((string) $employee?->nationality) && $has->exists() && ! (clone $has)->where('code', strtoupper((string) $value))->exists()) {
                     $fail('الجنسية غير موجودة في قائمة الجنسيات النشطة.');
                 }
             }],
@@ -263,13 +265,15 @@ class EmployeeController extends Controller
             'branch_id' => 'nullable|tenant_exists:branches,id',
             'shift_id' => 'nullable|tenant_exists:work_shifts,id',
             'cost_center_id' => 'nullable|tenant_exists:cost_centers,id',
-            'user_id' => ['nullable', Rule::exists('users', 'id')->where('company_id', $companyId)],
+            // One file per user account: self service shows the linked file's payslips, bank details and loans.
+            'user_id' => ['nullable', Rule::exists('users', 'id')->where('company_id', $companyId), Rule::unique('employees', 'user_id')->where('company_id', $companyId)->ignore($employee?->id)],
             'hire_date' => 'required|date',
             'contract_type' => 'required|in:limited,unlimited',
             'contract_end' => 'nullable|required_if:contract_type,limited|date|after:hire_date',
             'probation_end' => 'nullable|date',
             'basic_salary' => 'required|numeric|min:0',
             'labour_cost_rate' => 'nullable|numeric|min:0',
+            'overtime_hourly_rate' => 'nullable|numeric|min:0|max:100000',
             'housing_allowance' => 'nullable|numeric|min:0',
             'transport_allowance' => 'nullable|numeric|min:0',
             'other_allowances' => 'nullable|numeric|min:0',
@@ -286,6 +290,9 @@ class EmployeeController extends Controller
                 }
             }],
             'status' => 'required|in:active,on_leave,suspended,terminated',
+            // Payroll pays a leaver up to this day: without it the last month would not be paid at all.
+            'termination_date' => 'nullable|required_if:status,terminated|date|after_or_equal:hire_date',
+            'termination_reason' => 'nullable|string|max:255',
             'notes' => 'nullable|string|max:5000',
         ];
         // Without salary access the pay fields are neither read nor overwritten.
@@ -293,14 +300,31 @@ class EmployeeController extends Controller
             $rules = array_diff_key($rules, array_flip(self::SALARY_FIELDS));
         }
         $validated = $request->validate($rules, [
+            'user_id.unique' => 'حساب المستخدم مرتبط بملف موظف آخر.',
+            'termination_date.required_if' => 'حدد تاريخ انتهاء الخدمة.',
             'national_id.regex' => 'رقم الهوية 10 أرقام: يبدأ بـ 1 للمواطن، و2 للإقامة، و3 أو 4 لرقم الحدود.',
             'national_id.unique' => 'رقم الهوية مسجل لموظف آخر.',
         ]);
         if (isset($validated['iban'])) {
             $validated['iban'] = strtoupper(str_replace(' ', '', $validated['iban']));
         }
+        // Whoever links an account to a file lets that account read the file's pay: only people who see salaries do it.
+        if (! $canSalaries && (int) ($validated['user_id'] ?? 0) !== (int) ($employee?->user_id ?? 0)) {
+            throw ValidationException::withMessages(['user_id' => 'ربط حساب المستخدم بملف الموظف يتطلب صلاحية عرض الرواتب.']);
+        }
+        if ($validated['status'] !== 'terminated') {
+            // Back in service: a leaving date left behind would stop pay and leave accrual for ever.
+            $validated['termination_date'] = null;
+            $validated['termination_reason'] = null;
+            // Service already settled is not counted again: coming back starts a new period of service.
+            if ($employee?->status === 'terminated' && $employee->termination_date
+                && EndOfServiceSettlement::where('employee_id', $employee->id)->whereIn('status', ['approved', 'paid'])->exists()
+                && Carbon::parse($validated['hire_date'])->lte($employee->termination_date)) {
+                throw ValidationException::withMessages(['hire_date' => 'صُرفت مخالصة هذا الموظف عن خدمته السابقة؛ اجعل تاريخ التعيين بداية خدمته الجديدة (بعد تاريخ انتهاء السابقة).']);
+            }
+        }
         if (! $canSalaries) {
-            unset($validated['labour_cost_rate']); // a cost figure: only people who see salaries set it
+            unset($validated['labour_cost_rate'], $validated['overtime_hourly_rate']); // pay figures: only people who see salaries set them
             $validated['department'] = ! empty($validated['department_id']) ? Department::find($validated['department_id'])->name : ($employee?->department ?? 'عام');
             $validated['annual_leave_days'] ??= 21;
             $validated['employee_number'] ??= $employee?->employee_number ?? $this->nextNumber('employee');

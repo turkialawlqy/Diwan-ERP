@@ -2,15 +2,18 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import DatePicker from '@/Components/UI/DatePicker.vue';
-import { Head, router, useForm } from '@inertiajs/vue3';
+import { Head, Link, router, useForm } from '@inertiajs/vue3';
+import Pagination from '@/Components/UI/Pagination.vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/UI/PageHeader.vue';
 const { t } = useI18n();
 
-const props = defineProps({ date: String, employees: Array, records: Object, summary: Array });
+const props = defineProps({ date: String, employees: Object, records: Object, summary: Array, search: { type: String, default: '' }, overtime: { type: Object, default: () => ({}) } });
+const q = ref(props.search);
+const doSearch = () => router.get(route('hr.attendance.index'), { date: props.date, ...(q.value ? { search: q.value } : {}) });
 const form = useForm({
     date: props.date,
-    rows: props.employees.map((e) => ({ employee_id: e.id, name: e.name, number: e.employee_number, check_in: props.records[e.id]?.check_in?.substring(0, 5) || '', check_out: props.records[e.id]?.check_out?.substring(0, 5) || '', status: props.records[e.id]?.status || '' })),
+    rows: props.employees.data.map((e) => ({ employee_id: e.id, name: e.name, number: e.employee_number, check_in: props.records[e.id]?.check_in?.substring(0, 5) || '', check_out: props.records[e.id]?.check_out?.substring(0, 5) || '', status: props.records[e.id]?.status || '' })),
 });
 const importForm = useForm({ file: null });
 
@@ -27,7 +30,7 @@ const applyBulk = (override = null) => {
         if (v.check_out) r.check_out = v.check_out;
     });
 };
-const changeDate = (e) => router.get(route('hr.attendance.index'), { date: e.target.value });
+const changeDate = (e) => router.get(route('hr.attendance.index'), { date: e.target.value, ...(q.value ? { search: q.value } : {}) });
 const save = () => form.transform((d) => ({ ...d, rows: d.rows.filter((r) => r.check_in || r.status).map(({ employee_id, check_in, check_out, status }) => ({ employee_id, check_in: check_in || null, check_out: check_out || null, status: status || null })) })).post(route('hr.attendance.store'), { preserveScroll: true });
 const statusLabel = computed(() => ({ present: t('hr2_hr_attendance.present'), absent: t('hr2_hr_attendance.absent'), leave: t('hr2_hr_attendance.leave'), holiday: t('hr2_hr_attendance.public_holiday'), weekend: t('hr2_hr_attendance.weekly_rest') }));
 </script>
@@ -38,6 +41,7 @@ const statusLabel = computed(() => ({ present: t('hr2_hr_attendance.present'), a
         <PageHeader :title="$t('hr_attendance.attendance')" :subtitle="$t('hr_attendance.lateness_and_overtime_follow_the')" :crumbs="[{ label: $t('hr2_hr_attendance.human_resources') }, { label: $t('hr2_hr_attendance.attendance') }]">
             <template #actions>
                 <DatePicker :model-value="date" @change="changeDate" class="rounded-xl border-slate-200 text-xs" />
+                <Link :href="route('hr.overtime.index', { month: date.substring(0, 7) })" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold">{{ $t('hr2_hr_attendance.overtime_approval') }}<span v-if="overtime.requires_approval && overtime.waiting" class="ms-1 px-1.5 rounded-full bg-amber-100 text-amber-700">{{ overtime.waiting }}</span></Link>
                 <div v-if="$can('hr.attendance.create')" class="flex items-center gap-2">
                 <input type="file" accept=".csv,.txt" @input="importForm.file = $event.target.files[0]" class="text-xs" />
                 <button @click="importForm.post(route('hr.attendance.import'), { forceFormData: true })" :disabled="!importForm.file" class="px-3 py-1.5 rounded-xl border border-slate-200 font-bold disabled:opacity-40">{{ $t('hr_attendance.import_employee_number_date_in_o') }}</button>
@@ -47,6 +51,7 @@ const statusLabel = computed(() => ({ present: t('hr2_hr_attendance.present'), a
         <div class="flex flex-wrap gap-3 mb-3 text-xs">
             <span v-for="s in summary" :key="s.status" class="px-3 py-1 rounded-lg bg-white border border-slate-200">{{ $t('hr2_hr_attendance.n_month', { n0: statusLabel[s.status] }) }} <b>{{ s.total }}</b></span>
         </div>
+        <div class="flex items-center gap-2 mb-3 text-xs"><input v-model="q" @keyup.enter="doSearch" :placeholder="$t('hr2_hr_attendance.search_employee')" class="rounded-xl border-slate-200 text-xs w-64" /><button @click="doSearch" class="px-3 py-2 rounded-xl border border-slate-200 font-bold">{{ $t('hr2_hr_attendance.search') }}</button></div>
         <p v-for="(m, k) in importForm.errors" :key="k" class="text-xs text-rose-600 mb-2">{{ m }}</p>
         <p v-if="form.errors.rows" class="text-xs text-rose-600 mb-2">{{ form.errors.rows }}</p>
         <div v-if="$can('hr.attendance.create')" class="bg-white border border-slate-200 rounded-2xl p-3 mb-3 text-xs flex flex-wrap items-center gap-3" data-att-bulk>
@@ -74,7 +79,8 @@ const statusLabel = computed(() => ({ present: t('hr2_hr_attendance.present'), a
                     </tr>
                 </tbody>
             </table>
-            <div v-if="$can('hr.attendance.create')" class="p-3 text-end"><button @click="save" :disabled="form.processing" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">{{ $t('hr_attendance.save_attendance') }}</button></div>
+            <Pagination :paginator="employees" />
+            <div v-if="$can('hr.attendance.create')" class="p-3 text-end"><span v-if="employees.last_page > 1" class="text-3xs text-slate-500 me-3">{{ $t('hr2_hr_attendance.save_before_next_page') }}</span><button @click="save" :disabled="form.processing" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">{{ $t('hr_attendance.save_attendance') }}</button></div>
         </div>
     </AppLayout>
 </template>

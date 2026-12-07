@@ -9,15 +9,23 @@ use App\Models\Currency;
 use App\Models\Customer;
 use App\Models\CustomerPayment;
 use App\Models\DebitNote;
+use App\Models\DeliveryNote;
 use App\Models\Equipment;
 use App\Models\Expense;
+use App\Models\GoodsReceipt;
 use App\Models\Invoice;
 use App\Models\JournalEntry;
+use App\Models\PayrollItem;
+use App\Models\PosOrder;
+use App\Models\ProductionOrder;
+use App\Models\ProgressBilling;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
+use App\Models\PurchaseReturn;
 use App\Models\Quotation;
 use App\Models\Revenue;
 use App\Models\SalesOrder;
+use App\Models\SubcontractCertificate;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
 use App\Models\User;
@@ -56,6 +64,15 @@ class TemplateData
         'purchase_order' => ['أمر شراء', PurchaseOrder::class, true],
         'work_order' => ['بطاقة أمر عمل', WorkOrder::class, true],
         'booking' => ['حجز', Booking::class, true],
+        // Kinds described by a spec (fields, columns, totals, starting layout): see TemplateExtras::SPECS.
+        'billing' => ['مستخلص أعمال', ProgressBilling::class, true],
+        'sub_certificate' => ['مستخلص مقاول باطن', SubcontractCertificate::class, false],
+        'goods_receipt' => ['سند استلام بضاعة', GoodsReceipt::class, true],
+        'purchase_return' => ['مرتجع مشتريات', PurchaseReturn::class, true],
+        'delivery_note' => ['إذن تسليم', DeliveryNote::class, true],
+        'payslip' => ['قسيمة راتب', PayrollItem::class, true],
+        'production_order' => ['بطاقة تشغيل (أمر إنتاج)', ProductionOrder::class, true],
+        'pos_receipt' => ['إيصال نقاط البيع (حراري)', PosOrder::class, true],
     ];
 
     public const METHODS = ['cash' => 'نقداً', 'credit' => 'آجل', 'bank_transfer' => 'تحويل بنكي', 'card' => 'بطاقة', 'mada' => 'مدى', 'cheque' => 'شيك',
@@ -96,15 +113,23 @@ class TemplateData
             'purchase_order' => $this->purchaseOrder($document),
             'work_order' => $this->workOrder($document),
             'booking' => $this->booking($document),
+            default => app(TemplateExtras::class)->extra($document),
         };
 
-        $currency = $this->currency($document);
+        $currency = $this->currency($document, $data['currency_code'] ?? null);
         $fields = $this->company($company) + $data['fields'];
         $fields['doc.hijri_date'] = ! empty($data['date']) ? Hijri::format($data['date']) : '';
         $fields['totals.currency'] = $currency[2];
         $fields['totals.words'] = isset($data['amount']) ? Tafqeet::amount((float) $data['amount'], $currency[0], $currency[1]) : '';
 
-        return ['fields' => array_map(fn ($v) => $v === null ? '' : (string) $v, $fields), 'items' => $data['items'] ?? [], 'qr' => $data['qr'] ?? null];
+        return ['fields' => array_map(fn ($v) => $v === null ? '' : (string) $v, $fields), 'items' => $data['items'] ?? [], 'qr' => $data['qr'] ?? null,
+            'summary' => $data['summary'] ?? []];
+    }
+
+    /** The company.* fields, for anything else that prints through a free-form layout (reports). */
+    public function companyFields(Company $company): array
+    {
+        return $this->company($company);
     }
 
     /** Designer catalogue: groups of [key, label], plus item columns. */
@@ -175,6 +200,13 @@ class TemplateData
                     ['totals.words', 'الإجمالي كتابةً (تفقيط)'], ['totals.currency', 'العملة'], ['totals.items_count', 'عدد البنود'], ['totals.quantity', 'مجموع الكميات']])],
         ];
 
+        if (TemplateExtras::has($kind)) {
+            $spec = TemplateExtras::SPECS[$kind];
+            $groups['doc'][1] = array_merge(TemplateExtras::COMMON_DOC, $spec['doc'], TemplateExtras::COMMON_DOC_END);
+            $groups['party'] = [$spec['party'], empty($spec['customer']) ? TemplateExtras::PARTY : $groups['party'][1]];
+            $groups['totals'] = ['الإجماليات', array_merge($spec['totals'], [['totals.words', 'المبلغ كتابةً (تفقيط)'], ['totals.currency', 'العملة']])];
+        }
+
         return [
             'kind' => $kind,
             'label' => self::KINDS[$kind][0],
@@ -187,6 +219,9 @@ class TemplateData
     /** Item columns: key => [Arabic header, English header, default align]. */
     public static function columns(?string $kind = null): array
     {
+        if ($kind && TemplateExtras::has($kind)) {
+            return TemplateExtras::columnsOf($kind);
+        }
         if ($kind === 'journal') {
             return collect([
                 'index' => ['م', 'S#', 'center'], 'account_code' => ['رقم الحساب', 'Account No.', 'center'], 'account' => ['الحساب', 'Account', 'right'],
@@ -225,7 +260,12 @@ class TemplateData
             'work_order' => ['بطاقة أمر عمل', 'Job Card'], 'booking' => ['تأكيد حجز', 'Booking Confirmation'],
         ];
 
-        $fields = $this->company($company) + [
+        if (TemplateExtras::has($kind)) {
+            $titles[$kind] = TemplateExtras::SPECS[$kind]['title'];
+            $items = TemplateExtras::SPECS[$kind]['sample'][1];
+        }
+
+        $fields = $this->company($company) + (TemplateExtras::has($kind) ? TemplateExtras::SPECS[$kind]['sample'][0] : []) + [
             'doc.title' => $titles[$kind][0], 'doc.title_en' => $titles[$kind][1], 'doc.number' => 'INV-26-000023', 'doc.date' => now()->format('Y/m/d'),
             'doc.hijri_date' => Hijri::format(now()->toDateString()), 'doc.time' => '08:02', 'doc.supply_date' => now()->format('Y/m/d'),
             'doc.due_date' => now()->addDays(30)->format('Y/m/d'), 'doc.valid_until' => now()->addDays(15)->format('Y/m/d'), 'doc.delivery_date' => now()->addDays(7)->format('Y/m/d'),
@@ -246,7 +286,8 @@ class TemplateData
             'doc.account' => 'مصروف الإيجار', 'doc.description' => 'سداد إيجار المكتب', 'doc.supplier_invoice' => 'SUP-5521',
         ];
 
-        return ['fields' => $fields, 'items' => $items, 'qr' => 'AQ1TYW1wbGUgU2VsbGVyAg8zMDAwMDAwMDAwMDAwMDM='];
+        return ['fields' => $fields, 'items' => $items, 'qr' => 'AQ1TYW1wbGUgU2VsbGVyAg8zMDAwMDAwMDAwMDAwMDM=',
+            'summary' => TemplateExtras::has($kind) ? (TemplateExtras::SPECS[$kind]['sample'][2] ?? []) : []];
     }
 
     // ------------------------------------------------------------ builders
@@ -590,10 +631,10 @@ class TemplateData
     }
 
     /** [currency words, fraction words, short label] */
-    protected function currency(Model $document): array
+    protected function currency(Model $document, ?string $given = null): array
     {
         $base = strtoupper((string) (Company::find($document->company_id)?->currency ?: 'SAR'));
-        $code = strtoupper((string) ($document->currency_code ?: $base));
+        $code = strtoupper((string) ($given ?: $document->currency_code ?: $base));
         [$name, $fraction, $symbol] = CurrencyNames::for($code);
 
         // [words, fraction words, short label]: the base currency by its symbol, others by their code.

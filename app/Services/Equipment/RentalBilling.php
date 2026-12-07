@@ -153,7 +153,7 @@ class RentalBilling
                     'description' => "تحميل معدة {$equipment->code} على مشروع {$project->code} — {$period}",
                     'source' => $cost,
                     'lines' => [
-                        ['role' => 'project_costs', 'debit' => $amount, 'cost_center_id' => $project->cost_center_id],
+                        ['role' => 'project_costs', 'debit' => $amount, 'cost_center_id' => $project->cost_center_id, 'project_id' => $project->id],
                         ['role' => 'equipment_recovery', 'credit' => $amount, 'cost_center_id' => $equipment->cost_center_id],
                     ],
                 ]);

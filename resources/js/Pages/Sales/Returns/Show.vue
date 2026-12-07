@@ -45,7 +45,7 @@ onMounted(async () => {
 });
 
 const triggerPrint = () => {
-    window.print();
+    window.open(route('documents.pdf', { type: 'credit_note', id: props.creditNote.id }), '_blank');
 };
 
 const formatCurrency = (val) => {

@@ -23,6 +23,7 @@ use App\Services\Accounting\DimensionPolicy;
 use App\Services\Accounting\DocumentPoster;
 use App\Services\Accounting\ExchangeRates;
 use App\Services\ActiveBranch;
+use App\Services\Assistant\AssistantInbox;
 use App\Services\AttachmentService;
 use App\Services\Inventory\DocumentStock;
 use App\Services\Purchases\PurchaseCycleService;
@@ -155,6 +156,7 @@ class PurchaseInvoiceController extends Controller
             'suggestedNumber' => $suggestedNumber,
             'suggestedSku' => $this->peekNumber('product'), // the new-product dialog's code, as on the product page
             'defaultTaxRate' => TaxProfile::rate(),
+            'assistant' => app(AssistantInbox::class)->prefill(request()->integer('assistant')), // a supplier invoice read by the AI assistant, awaiting review
             'costCenters' => CostCenter::where('is_active', true)->orderBy('code')->get(['id', 'code', 'name_ar']),
             'projects' => Project::orderBy('name')->get(['id', 'name']),
             'dimensionPolicy' => app(DimensionPolicy::class)->modes(),
@@ -230,9 +232,10 @@ class PurchaseInvoiceController extends Controller
                 $disc = (float) ($item['discount'] ?? 0);
                 $taxRate = (float) ($item['tax_rate'] ?? TaxProfile::rate());
 
-                $lineSubtotal = ($qty * $price) - $disc;
-                $lineTax = $lineSubtotal * ($taxRate / 100);
-                $lineTotal = $lineSubtotal + $lineTax;
+                // Rounded per line, as sales are: the lines, the bill's totals, its entry and the VAT return then agree to the halala.
+                $lineSubtotal = round(($qty * $price) - $disc, 2);
+                $lineTax = round($lineSubtotal * ($taxRate / 100), 2);
+                $lineTotal = round($lineSubtotal + $lineTax, 2);
 
                 $subtotal += $lineSubtotal;
                 $taxAmount += $lineTax;
@@ -353,6 +356,7 @@ class PurchaseInvoiceController extends Controller
         });
 
         app(AttachmentService::class)->claim($request, $invoice, 'purchase-invoice');
+        app(AssistantInbox::class)->completed($request->integer('assistant_message_id'), 'فاتورة مشتريات', $invoice->invoice_number, route('purchases.invoices.show', $invoice->id, false));
 
         return redirect()->route('purchases.invoices.show', $invoice->id)
             ->with($budgetWarning ? ['warning' => $budgetWarning] : [])
@@ -370,13 +374,13 @@ class PurchaseInvoiceController extends Controller
             'supplier' => $supplierId ? Supplier::find($supplierId, ['id', 'name', 'tax_number']) : null,
             'openItems' => $supplierId ? GoodsReceiptItem::with('receipt:id,receipt_number,receipt_date,purchase_order_id')
                 ->whereHas('receipt', fn ($q) => $q->where('supplier_id', $supplierId)->where('status', 'received'))
-                ->whereColumn('invoiced_quantity', '<', 'quantity')
+                ->whereRaw('invoiced_quantity + returned_quantity < quantity')
                 ->limit(500)->get()
                 ->map(function ($item) {
                     $poItem = $item->purchase_order_item_id ? PurchaseOrderItem::find($item->purchase_order_item_id) : null;
 
                     return $item->toArray() + [
-                        'open_quantity' => (float) $item->quantity - (float) $item->invoiced_quantity,
+                        'open_quantity' => round((float) $item->quantity - (float) $item->invoiced_quantity - (float) $item->returned_quantity, 4),
                         'po_unit_price' => $poItem ? (float) $poItem->unit_price : null,
                         'po_discount_per_unit' => $poItem && (float) $poItem->quantity > 0 ? (float) $poItem->discount / (float) $poItem->quantity : 0,
                         'tax_rate' => $poItem ? (float) $poItem->tax_rate : TaxProfile::rate(),

@@ -7,6 +7,7 @@ use App\Models\GoodsReceiptItem;
 use App\Models\InventoryStock;
 use App\Models\LandedCost;
 use App\Models\Product;
+use App\Models\Project;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
@@ -21,6 +22,7 @@ use App\Services\ActiveBranch;
 use App\Services\Documents\DocumentNumberService;
 use App\Services\Inventory\DocumentStock;
 use App\Services\Inventory\StockService;
+use App\Services\Manufacturing\QualityService;
 use App\Services\Tax\TaxProfile;
 use App\Services\TenantManager;
 use App\Services\Workflow\ApprovalService;
@@ -56,6 +58,8 @@ class PurchaseCycleService
                 'required_date' => $data['required_date'] ?? null,
                 'status' => 'draft',
                 'notes' => $data['notes'] ?? null,
+                // The project the materials are for (a site material request): the order raised from it follows.
+                'project_id' => $data['project_id'] ?? null,
                 'requested_by' => auth()->id(),
             ]);
 
@@ -96,6 +100,8 @@ class PurchaseCycleService
                 'warehouse_id' => $data['warehouse_id'] ?? null,
                 'branch_id' => $branchId,
                 'purchase_request_id' => $data['purchase_request_id'] ?? $order?->purchase_request_id,
+                'project_id' => array_key_exists('project_id', $data) ? ($data['project_id'] ?: null)
+                    : ($order ? $order->project_id : (empty($data['purchase_request_id']) ? null : PurchaseRequest::whereKey($data['purchase_request_id'])->value('project_id'))),
                 'order_date' => $data['order_date'],
                 'expected_delivery_date' => $data['expected_delivery_date'] ?? null,
                 'subtotal' => $subtotal,
@@ -249,6 +255,8 @@ class PurchaseCycleService
             if ($order) {
                 $this->refreshOrderStatus($order);
             }
+            // Items under a purchase quality plan are inspected: what the inspection rejects goes back to the supplier.
+            app(QualityService::class)->openForReceipt($receipt);
 
             return $receipt;
         });
@@ -301,7 +309,8 @@ class PurchaseCycleService
                     throw ValidationException::withMessages(['lines' => 'أحد الاستلامات لا يخص المورد المحدد.']);
                 }
 
-                $open = (float) $grnItem->quantity - (float) $grnItem->invoiced_quantity;
+                // What quality control sent back to the supplier is not invoiced.
+                $open = (float) $grnItem->quantity - (float) $grnItem->invoiced_quantity - (float) $grnItem->returned_quantity;
                 if ($quantity > $open + self::QTY_TOLERANCE) {
                     throw ValidationException::withMessages(['lines' => "الكمية المفوترة من «{$grnItem->item_name}» أكبر من المستلم غير المفوتر ({$open})."]);
                 }
@@ -371,6 +380,11 @@ class PurchaseCycleService
                 'notes' => $data['notes'] ?? null,
                 'source' => 'grn',
             ]);
+            // Bought for a project: the bill carries it, so its cost lands on the project.
+            $ordered = $invoice->purchase_order_id ? PurchaseOrder::withoutGlobalScope('branch')->whereKey($invoice->purchase_order_id)->first() : null;
+            if ($ordered?->project_id) {
+                $invoice->update(['project_id' => $ordered->project_id, 'cost_center_id' => Project::withoutGlobalScope('branch')->whereKey($ordered->project_id)->value('cost_center_id')]);
+            }
 
             foreach ($items as $i => $item) {
                 $grnItem = $rows[$i]['grn_item'];
@@ -410,7 +424,7 @@ class PurchaseCycleService
                 $grnItem = $rows[$i]['grn_item'];
                 $variance = round((float) $item['quantity'] * (float) $item['unit_price'] - (float) ($item['discount'] ?? 0) - (float) $grnItem->unit_cost * (float) $item['quantity'], 2);
                 if ($variance != 0.0) {
-                    $toInventory += $this->capitalise((int) $grnItem->product_id, $invoice, $variance, (float) $item['quantity'], ['type' => 'revaluation', 'source' => $invoice,
+                    $toInventory += $this->capitalise((int) $grnItem->product_id, $invoice, $variance, (float) $item['quantity'] * ((float) ($item['unit_factor'] ?? 1) ?: 1), ['type' => 'revaluation', 'source' => $invoice,
                         'date' => $invoice->invoice_date, 'reference' => $invoice->invoice_number, 'notes' => 'فرق سعر الفاتورة عن الاستلام']);
                 }
             }
@@ -446,6 +460,9 @@ class PurchaseCycleService
     {
         return DB::transaction(function () use ($invoice, $data, $lines) {
             $invoice = PurchaseInvoice::with('items')->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
+            if ($invoice->source === 'project') {
+                throw ValidationException::withMessages(['purchase_invoice_id' => 'هذه فاتورة مستخلص مقاول باطن أو تكلفة مشروع؛ تُلغى من شاشة المشروع ولا يُسجَّل عليها مرتجع.']);
+            }
             $warehouseId = $this->documentStock->warehouse($data['warehouse_id'] ?? $invoice->warehouse_id);
             $settlement = $data['settlement'] ?? 'credit';
 
@@ -521,6 +538,15 @@ class PurchaseCycleService
             }
 
             $total = round($subtotal + $tax, 2);
+            // Money comes back only where money went out: an unpaid bill is settled on the supplier's account.
+            if ($settlement !== 'credit') {
+                $refunded = (float) PurchaseReturn::where('purchase_invoice_id', $invoice->id)->whereKeyNot($return->id)->whereIn('settlement', ['cash', 'bank_transfer'])->where('status', '!=', 'cancelled')->sum('total');
+                $refundable = round(max(0, (float) $invoice->paid_amount - $refunded), 2);
+                if ($total > $refundable + 0.005) {
+                    [$value, $limit] = [number_format($total, 2), number_format($refundable, 2)];
+                    throw ValidationException::withMessages(['settlement' => "قيمة المرتجع ({$value}) تزيد على المدفوع من الفاتورة القابل للاسترداد ({$limit}). اختر التسوية «على حساب المورد»."]);
+                }
+            }
             $return->update([
                 'subtotal' => round($subtotal, 2),
                 'tax_amount' => round($tax, 2),
@@ -579,7 +605,8 @@ class PurchaseCycleService
             $allocation = [];
             foreach ($stockItems->groupBy('product_id') as $productId => $items) {
                 $lineValue = $items->sum(fn ($i) => (float) $i->quantity * (float) $i->unit_price - (float) $i->discount);
-                $quantity = $items->sum(fn ($i) => (float) $i->quantity - (float) $i->returned_quantity);
+                // In the base unit, as stock on hand is counted (a bill line may be in cartons).
+                $quantity = $items->sum(fn ($i) => ((float) $i->quantity - (float) $i->returned_quantity) * ((float) ($i->unit_factor ?? 1) ?: 1));
                 $share = round($amount * $lineValue / $base, 2);
                 if ($share <= 0 || $quantity <= 0) {
                     continue;

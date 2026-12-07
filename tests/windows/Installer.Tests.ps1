@@ -32,6 +32,7 @@ BeforeAll {
     $script:CaddyReleases = 'https://github.com/caddyserver/caddy/releases'
     $script:Root = 'C:\Diwan'
     $script:LogFile = 'C:\Diwan\logs\install.log'
+    $script:ErrorReport = 'C:\Diwan\logs\install-error.txt'
 
     # A console program that prints $Output and exits with $ExitCode: a stand-in for caddy.exe.
     function New-FakeProgram([string]$Path, [string]$Output, [int]$ExitCode = 0) {
@@ -350,6 +351,124 @@ Describe 'The real latest Caddy release' -Tag Network {
             Get-CaddyVersion $exe | Should -Be $version
             @(Get-ChildItem -LiteralPath $env:TEMP -Force) | Should -BeNullOrEmpty
         } finally { $env:TEMP = $saved }
+    }
+}
+
+Describe 'Diagnosis of a failed installation' {
+    BeforeEach {
+        $script:Work = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force -Path $Work | Out-Null
+        $script:Root = $Work
+        $script:Logs = $Work
+        $script:LogFile = Join-Path $Work 'install.log'
+        $script:ErrorReport = Join-Path $Work 'install-error.txt'
+        $script:CurrentStep = '7/9 Starting Diwan automatically with Windows'
+        $script:Reported = $false
+    }
+    AfterEach {
+        $script:Root = 'C:\Diwan'
+        $script:LogFile = 'C:\Diwan\logs\install.log'
+    }
+
+    It 'knows the programs of its own folder from those of another program' {
+        Test-UnderFolder 'C:\Diwan\bin\caddy.exe' 'C:\Diwan' | Should -BeTrue
+        Test-UnderFolder 'c:\diwan\bin\php\php-cgi.exe' 'C:\Diwan\' | Should -BeTrue
+        Test-UnderFolder 'C:\Diwan2\bin\caddy.exe' 'C:\Diwan' | Should -BeFalse
+        Test-UnderFolder 'C:\xampp\php\php-cgi.exe' 'C:\Diwan' | Should -BeFalse
+        Test-UnderFolder '' 'C:\Diwan' | Should -BeFalse
+    }
+
+    Context 'a port another program listens on' {
+        BeforeEach {
+            $script:Listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Any, 0)
+            $Listener.Start()
+            $script:Port = $Listener.LocalEndpoint.Port
+        }
+        AfterEach { $Listener.Stop() }
+
+        It 'names the program that holds the port' {
+            $owners = @(Get-PortOwners $Port)
+            $owners.Count | Should -Be 1
+            $owners[0].Id | Should -Be $PID
+            Format-PortOwners $owners | Should -Match "^powershell \(PID $PID, .+powershell\.exe\)$"
+        }
+
+        It 'is foreign to Diwan, and Diwan''s own when the program runs from its folder' {
+            @(Get-ForeignPortOwners $Port 'C:\Diwan').Count | Should -Be 1
+            @(Get-ForeignPortOwners $Port (Split-Path -Parent (Get-Process -Id $PID).Path)).Count | Should -Be 0
+        }
+
+        It 'is skipped when a free port is looked for' {
+            Find-FreePort $Port 1 | Should -BeGreaterThan $Port
+            $first = Find-FreePort ($Port - 2) 3
+            ($first -gt $Port -or $first + 2 -lt $Port) | Should -BeTrue
+        }
+
+        It 'is what the diagnosis says first, with what to do' {
+            $text = Get-WebDiagnosis $Port 'C:\Diwan' 0 'C:\Diwan\logs\web.log' 'C:\Diwan\shared\storage\logs\laravel.log'
+            $text | Should -Match "^Port $Port is used by another program: powershell \(PID $PID"
+            $text | Should -Match 'run Diwan-Setup\.bat again'
+        }
+    }
+
+    It 'says the web server and the PHP workers are not running, and the error Diwan answered with' {
+        $port = Find-FreePort 20000 1
+        $text = Get-WebDiagnosis $port $Work 500 'web.log' 'laravel.log'
+        $text | Should -Match 'caddy\.exe\) is not running'
+        $text | Should -Match 'No PHP worker'
+        $text | Should -Match 'error 500 \(see laravel\.log\)'
+    }
+
+    It 'tells a PHP that runs from one that is missing or damaged' {
+        $php = Join-Path $Work 'php.exe'
+        Test-PhpRuns $php | Should -Be 'php.exe is missing.'
+        [IO.File]::WriteAllText($php, '401 Unauthorized')
+        Test-PhpRuns $php | Should -Match '^php\.exe (did not start|ended with code)'
+        $fake = Join-Path $Work 'ok\php.exe'
+        New-FakeProgram $fake '8.3.14'
+        Test-PhpRuns $fake | Should -Be ''
+        $old = Join-Path $Work 'old\php.exe'
+        New-FakeProgram $old '7.4.33'
+        Test-PhpRuns $old | Should -Match 'too old'
+    }
+
+    It 'writes why the run stopped, with the step and without any password' {
+        Mock Write-Host { }
+        { Fail 'Port 8000 is used by another program: httpd (PID 4)' } | Should -Throw 'Port 8000 is used by another program: httpd (PID 4)'
+        $Reported | Should -BeTrue
+        $report = Get-Content -LiteralPath $ErrorReport -Raw
+        $report | Should -Match 'Step:\s+7/9 Starting Diwan'
+        $report | Should -Match 'Reason:\s+Port 8000 is used by another program'
+        $report | Should -Match 'keeps the database'
+        $report | Should -Not -Match '(?i)password='
+    }
+
+    It 'keeps a file of passwords for administrators and Windows itself' {
+        $secret = Join-Path $Work 'secrets.txt'
+        [IO.File]::WriteAllText($secret, 'DB_PASSWORD=abc')
+        Protect-SecretFile $secret | Should -BeTrue
+        $acl = (& (Join-Path $env:SystemRoot 'System32\icacls.exe') $secret) -join "`n"
+        $acl | Should -Match 'SYSTEM'
+        $acl | Should -Match 'Administrators'
+        $acl | Should -Not -Match 'BUILTIN.Users|Authenticated Users|Everyone'
+        Protect-SecretFile (Join-Path $Work 'none.txt') | Should -BeFalse
+        & (Join-Path $env:SystemRoot 'System32\icacls.exe') $secret /reset | Out-Null
+    }
+
+    It 'gives the last lines of a log, and nothing for a log that is not there' {
+        $log = Join-Path $Work 'web.log'
+        [IO.File]::WriteAllLines($log, [string[]](1..40 | ForEach-Object { "line $_" }))
+        Get-LogTail $log 3 | Should -Be "line 38`r`nline 39`r`nline 40"
+        Get-LogTail (Join-Path $Work 'none.log') 3 | Should -Be ''
+    }
+
+    It 'stops only the programs of Diwan''s folder' {
+        # A program of "another product" keeps running: nothing under this empty folder is Diwan's.
+        $other = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList '/c', 'timeout /t 30 /nobreak' -WindowStyle Hidden -PassThru
+        try {
+            Stop-DiwanProcesses $Work | Should -Be 0
+            $other.HasExited | Should -BeFalse
+        } finally { Stop-Process -Id $other.Id -Force -ErrorAction SilentlyContinue }
     }
 }
 

@@ -10,7 +10,7 @@ class ProductionOrderMaterial extends Model
 {
     use BelongsToCompany;
 
-    protected $fillable = ['company_id', 'production_order_id', 'product_id', 'planned_quantity', 'issued_quantity', 'returned_quantity', 'cost'];
+    protected $fillable = ['company_id', 'production_order_id', 'product_id', 'planned_quantity', 'issued_quantity', 'returned_quantity', 'cost', 'standard_unit_cost'];
 
     protected $casts = ['planned_quantity' => 'decimal:4', 'issued_quantity' => 'decimal:4', 'returned_quantity' => 'decimal:4', 'cost' => 'decimal:2'];
 

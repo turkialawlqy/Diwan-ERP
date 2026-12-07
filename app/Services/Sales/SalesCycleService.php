@@ -400,6 +400,11 @@ class SalesCycleService
      */
     public function guardCredit(Invoice $invoice, float $total, string $refundMethod): void
     {
+        // A project advance sits in «customer advances» and is recovered through the billings: a credit note would
+        // take it out of sales returns and leave the project still recovering it.
+        if (DB::table('project_advances')->where('invoice_id', $invoice->id)->exists()) {
+            throw ValidationException::withMessages(['invoice_id' => 'هذه فاتورة دفعة مقدمة لمشروع وتُسترد عبر المستخلصات؛ لا يصدر عليها إشعار دائن.']);
+        }
         $credited = (float) CreditNote::where('invoice_id', $invoice->id)->whereIn('status', ['approved', 'refunded'])->sum('total');
         if ($total > round((float) $invoice->total - $credited, 2) + 0.01) {
             throw ValidationException::withMessages(['total' => 'قيمة الإشعار تتجاوز المتبقي من قيمة الفاتورة الأصلية (المتاح: '.number_format(max(0, (float) $invoice->total - $credited), 2).').']);

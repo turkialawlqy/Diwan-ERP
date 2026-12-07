@@ -97,9 +97,10 @@ class JournalEntryController extends Controller
             'costCenters' => CostCenter::where('is_active', true)->orderBy('code')->get(['id', 'code', 'name_ar']),
             'projects' => Project::orderBy('name')->get(['id', 'name']),
             'dimensionPolicy' => app(DimensionPolicy::class)->modes(),
-            'customers' => PickerOptions::from(Customer::orderBy('name'), ['id', 'name', 'code']),
-            'suppliers' => PickerOptions::from(Supplier::orderBy('name'), ['id', 'name']),
+            'customers' => PickerOptions::from(Customer::orderBy('name'), ['id', 'name', 'code', 'customer_group_id']),
+            'suppliers' => PickerOptions::from(Supplier::orderBy('name'), ['id', 'name', 'supplier_group_id']),
             'partyAccounts' => $this->partyAccounts(),
+            'partyGroups' => $this->partyGroups(),
             'bankAccounts' => BankAccount::where('is_active', true)->whereNotNull('account_id')->orderBy('name')->get(['id', 'name', 'type', 'account_id']),
         ]);
     }
@@ -248,8 +249,8 @@ class JournalEntryController extends Controller
         foreach (app(PartyAccounts::class)->receivableAccountIds() as $id) {
             $map[(string) $id] = 'customer';
         }
-        if ($payables = $this->map->find('payables')) {
-            $map[(string) $payables] = 'supplier';
+        foreach (app(PartyAccounts::class)->payableAccountIds() as $id) {
+            $map[(string) $id] ??= 'supplier';
         }
         foreach (BankAccount::whereNotNull('account_id')->pluck('account_id') as $id) {
             $map[(string) $id] ??= 'bank';
@@ -259,8 +260,27 @@ class JournalEntryController extends Controller
     }
 
     /**
-     * Receivable / payable lines must name their customer / supplier, and
-     * inventory / GRNI are only adjusted manually with a dedicated permission.
+     * What the form needs to offer, on a control account, only the parties that post to it: per party type the general
+     * account and each group's own account (PartyAccounts; the server checks the same in guardControlAccounts).
+     *
+     * @return array<string, array{general: ?int, groups: array<int, int>}>
+     */
+    protected function partyGroups(): array
+    {
+        $out = [];
+        foreach (PartyAccounts::KINDS as $kind => [, $group, , $role]) {
+            $out[$kind] = [
+                'general' => $this->map->find($role),
+                'groups' => $group::whereNotNull('account_id')->pluck('account_id', 'id')->map(fn ($id) => (int) $id)->all(),
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Receivable / payable lines must name their customer / supplier, one that posts to that very control account
+     * (its group's, else the general one), and inventory / GRNI are only adjusted manually with a dedicated permission.
      */
     /** A line's customer / supplier / bank must be one of this company's (the id comes from the browser). */
     protected function guardPartiesBelongToCompany(array $lines): void
@@ -288,6 +308,8 @@ class JournalEntryController extends Controller
         $parties = collect($this->partyAccounts())->mapWithKeys(fn ($type, $id) => [(int) $id => $type])->reject(fn ($type) => $type === 'bank');
         $documentAccounts = collect(self::DOCUMENT_ROLES)->map(fn ($role) => (int) $this->map->find($role))->filter()->all();
         $otherBranchBoxes = BankAccount::hiddenLedgers(array_column($lines, 'account_id'));
+        $partyAccounts = app(PartyAccounts::class);
+        $companyId = (int) app(TenantManager::class)->getTenantId();
         $errors = [];
 
         foreach (array_values($lines) as $i => $line) {
@@ -306,6 +328,10 @@ class JournalEntryController extends Controller
                 }
             } elseif ($partyId && ! ($partyType === 'customer' ? Customer::whereKey($partyId)->exists() : Supplier::whereKey($partyId)->exists())) {
                 $errors["lines.{$i}.party_id"] = 'الطرف المحدد غير موجود.';
+            } elseif ($partyId && $expected && $partyType === $expected && ($own = $partyAccounts->accountFor($expected, $partyId, $companyId)) && $own !== $accountId) {
+                // A party of another group: its balance lives on another control account, and this line would split it.
+                $account = Account::whereKey($own)->first(['code', 'name_ar']);
+                $errors["lines.{$i}.party_id"] = ($expected === 'customer' ? 'هذا العميل' : 'هذا المورد').' لا يتبع الحساب الرقابي المختار؛ حسابه حسب مجموعته: '.($account ? $account->code.' - '.$account->name_ar : $own).'.';
             }
             if (in_array($accountId, $documentAccounts, true) && ! $request->user()->can('accounting.journals.manage')) {
                 $errors["lines.{$i}.account_id"] = 'حساب المخزون والبضاعة المستلمة غير المفوترة يُحدَّث من المستندات. القيد اليدوي عليه يحتاج صلاحية «إدارة القيود».';

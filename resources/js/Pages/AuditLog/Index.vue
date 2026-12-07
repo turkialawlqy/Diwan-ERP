@@ -36,6 +36,10 @@ const eventLabels = computed(() => ({
     login: t('x_auditlog_index.sign_in'),
     login_failed: t('x_auditlog_index.failed_sign_in_attempt'),
     'report.exported': t('repgap.report_exported'),
+    'fiscal_year.closed': t('x_auditlog_index.year_closed'),
+    'fiscal_year.reopened': t('x_auditlog_index.year_reopened'),
+    'fiscal_year.close_blocked': t('x_auditlog_index.year_close_blocked'),
+    'journal_entry.reversed': t('x_auditlog_index.entry_reversed'),
     role_created: t('x_auditlog_index.create_a_role'),
     role_renamed: t('x_auditlog_index.rename_a_role'),
     role_deleted: t('x_auditlog_index.delete_a_role'),
@@ -102,14 +106,19 @@ const format = (value) => (typeof value === 'object' && value !== null ? JSON.st
                                     <td class="px-4 py-3 text-slate-600">{{ log.type ? `${log.type} #${log.subject_id}` : '—' }}</td>
                                     <td class="px-4 py-3 font-mono text-slate-500" dir="ltr">{{ log.ip_address ?? '—' }}</td>
                                     <td class="px-4 py-3 text-center">
-                                        <button v-if="log.old_values || log.new_values" @click="expanded = expanded === log.id ? null : log.id" class="text-slate-400 hover:text-indigo-600">
+                                        <button v-if="log.old_values || log.new_values || log.reason || log.operation_id" @click="expanded = expanded === log.id ? null : log.id" class="text-slate-400 hover:text-indigo-600">
                                             <ChevronDownIcon :class="[expanded === log.id ? 'rotate-180' : '', 'w-4 h-4 transition-transform']" />
                                         </button>
                                     </td>
                                 </tr>
                                 <tr v-if="expanded === log.id" class="bg-slate-50/70">
                                     <td colspan="6" class="px-4 py-3">
-                                        <div class="overflow-x-auto"><table class="w-full text-[11px]">
+                                        <div class="flex flex-wrap gap-x-6 gap-y-1 mb-2 text-[11px] text-slate-600">
+                                            <span v-if="log.reason" data-audit-reason><b>{{ $t('x_auditlog_index.reason') }}:</b> {{ log.reason }}</span>
+                                            <span v-if="log.branch"><b>{{ $t('x_auditlog_index.branch') }}:</b> {{ log.branch }}</span>
+                                            <Link v-if="log.operation_id" :href="route('audit.index', { operation_id: log.operation_id })" class="text-indigo-600 hover:underline">{{ $t('x_auditlog_index.same_operation') }}</Link>
+                                        </div>
+                                        <div v-if="log.old_values || log.new_values" class="overflow-x-auto"><table class="w-full text-[11px]">
                                             <thead class="text-slate-500">
                                                 <tr><th class="text-start py-1">{{ $t('x_auditlog_index.field') }}</th><th class="text-start py-1">{{ $t('x_auditlog_index.by') }}</th><th class="text-start py-1">{{ $t('x_auditlog_index.after') }}</th></tr>
                                             </thead>

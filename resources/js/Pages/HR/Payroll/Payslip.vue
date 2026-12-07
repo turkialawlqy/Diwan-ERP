@@ -3,8 +3,8 @@ import { Head } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { money, date } from '@/utils/format';
 
-const props = defineProps({ payroll: Object, item: Object, company: Object });
-const printPage = () => window.print();
+const props = defineProps({ payroll: Object, item: Object, company: Object, pdfUrl: String });
+const printPage = () => window.open(props.pdfUrl, '_blank');
 const earnings = [['الراتب الأساسي', 'basic_salary'], ['بدل السكن', 'housing_allowance'], ['بدل النقل', 'transport_allowance'], ['بدلات أخرى', 'other_allowances'], ['العمل الإضافي', 'overtime'], ['مكافآت وعمولات', 'bonuses']];
 const deductions = [['غياب وإجازات غير مدفوعة', 'absence_deduction'], ['التأمينات الاجتماعية', 'gosi_employee'], ['أقساط السلف', 'loan_deduction'], ['جزاءات واستقطاعات', 'other_deductions']];
 </script>

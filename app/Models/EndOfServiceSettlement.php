@@ -13,7 +13,7 @@ class EndOfServiceSettlement extends Model
 
     protected $fillable = ['company_id', 'employee_id', 'termination_date', 'reason', 'service_years', 'last_wage', 'eos_full', 'eos_amount', 'leave_days', 'leave_encashment', 'salary_due', 'other_dues', 'loan_deduction', 'other_deductions', 'net_amount', 'status', 'bank_account_id', 'approved_by', 'notes'];
 
-    protected $casts = ['termination_date' => 'date'];
+    protected $casts = ['termination_date' => 'date', 'loan_snapshot' => 'array'];
 
     public function employee(): BelongsTo
     {

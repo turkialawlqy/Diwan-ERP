@@ -20,7 +20,7 @@ use Inertia\Response;
  */
 class InventoryReportController extends Controller
 {
-    protected const MOVEMENT_LABELS = [
+    public const MOVEMENT_LABELS = [
         'opening' => 'رصيد افتتاحي', 'purchase' => 'مشتريات', 'purchase_return' => 'مرتجع مشتريات', 'sale' => 'مبيعات',
         'sale_return' => 'مرتجع مبيعات', 'transfer_out' => 'تحويل صادر', 'transfer_in' => 'تحويل وارد', 'adjustment' => 'تسوية',
         'count' => 'جرد', 'damage' => 'إتلاف', 'assembly_in' => 'إنتاج', 'assembly_out' => 'صرف للإنتاج', 'project_issue' => 'صرف لمشروع', 'project_return' => 'مرتجع من مشروع', 'maintenance_issue' => 'صرف لصيانة معدة', 'revaluation' => 'تسوية قيمة (تكاليف إضافية / فرق سعر)', 'production_out' => 'صرف لأمر إنتاج', 'production_in' => 'إنتاج تام', 'production_return' => 'مرتجع من أمر إنتاج', 'process_out' => 'صرف لمرحلة تصنيع', 'process_in' => 'إنتاج مرحلة تامة', 'subcontract_out' => 'استهلاك لدى المصنّع', 'subcontract_in' => 'منتج مصنّع لدى الغير',

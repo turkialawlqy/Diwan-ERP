@@ -57,11 +57,11 @@ class Account extends Model
     /**
      * The settings that post to this account by themselves, besides the roles and box ledgers of isPostedBySystem: asset
      * categories (their asset, accumulated-depreciation or expense account), recurring entries of every branch (a line on
-     * it; with $activeOnly, only those that still run) and customer groups (their customers' receivables). The chart keeps
+     * it; with $activeOnly, only those that still run) and customer / supplier groups (their parties' receivables / payables). The chart keeps
      * the account as they need it (AccountController::settingsProblem, the chart import); BankAccount::configuredAccounts
      * keeps new boxes off the same accounts: a new kind of setting goes in both.
      *
-     * @return array{categories: Collection<int, AssetCategory>, recurring: Collection<int, RecurringJournal>, groups: Collection<int, CustomerGroup>}
+     * @return array{categories: Collection<int, AssetCategory>, recurring: Collection<int, RecurringJournal>, groups: Collection<int, CustomerGroup>, supplier_groups: Collection<int, SupplierGroup>}
      */
     public function postingSettings(bool $activeOnly = false): array
     {
@@ -77,6 +77,7 @@ class Account extends Model
                 ->filter(fn (RecurringJournal $entry) => in_array($id, array_map('intval', array_column((array) $entry->lines, 'account_id')), true))
                 ->values(),
             'groups' => CustomerGroup::withoutGlobalScopes()->where('company_id', $this->company_id)->where('account_id', $id)->orderBy('id')->get(['id', 'name']),
+            'supplier_groups' => SupplierGroup::withoutGlobalScopes()->where('company_id', $this->company_id)->where('account_id', $id)->orderBy('id')->get(['id', 'name']),
         ];
     }
 

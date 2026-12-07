@@ -145,6 +145,10 @@ class DocumentCancellation
                     ? 'إذن الاستلام ملغى مسبقاً.' : 'لا يمكن إلغاء إذن استلام صدرت عليه فاتورة مورد؛ استخدم مرتجع المشتريات.']);
             }
 
+            if ($receipt->items->sum(fn ($i) => (float) $i->returned_quantity) > 0) {
+                throw ValidationException::withMessages(['receipt' => 'أُرجع جزء من هذا الاستلام للمورد بفحص الجودة؛ لا يُلغى الإذن.']);
+            }
+
             $serials = $receipt->items->groupBy('product_id')->map(fn ($items) => $items->flatMap(fn ($i) => (array) ($i->serials ?? []))->all());
             $released = 0.0;
             foreach ($this->movementsOf($receipt) as $movement) {

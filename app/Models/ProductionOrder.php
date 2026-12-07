@@ -13,9 +13,9 @@ class ProductionOrder extends Model
 {
     use Auditable, BelongsToCompany, BranchScoped;
 
-    protected $fillable = ['company_id', 'branch_id', 'order_number', 'product_id', 'bom_id', 'routing_id', 'warehouse_id', 'output_warehouse_id', 'quantity', 'received_quantity', 'scrap_quantity', 'planned_start', 'planned_end', 'actual_start', 'actual_end', 'status', 'priority', 'sales_order_id', 'material_cost', 'labour_cost', 'overhead_cost', 'transferred_cost', 'variance', 'notes', 'created_by'];
+    protected $fillable = ['company_id', 'branch_id', 'order_number', 'product_id', 'bom_id', 'routing_id', 'warehouse_id', 'output_warehouse_id', 'quantity', 'received_quantity', 'scrap_quantity', 'planned_start', 'planned_end', 'actual_start', 'actual_end', 'status', 'priority', 'sales_order_id', 'material_cost', 'labour_cost', 'overhead_cost', 'transferred_cost', 'variance', 'standard_unit_cost', 'standard_conversion_unit_cost', 'variance_material_price', 'variance_material_usage', 'variance_conversion', 'variance_other', 'scheduled_start', 'scheduled_end', 'notes', 'created_by'];
 
-    protected $casts = ['planned_start' => 'date', 'planned_end' => 'date', 'actual_start' => 'date', 'actual_end' => 'date', 'quantity' => 'decimal:4', 'received_quantity' => 'decimal:4', 'scrap_quantity' => 'decimal:4', 'material_cost' => 'decimal:2', 'labour_cost' => 'decimal:2', 'overhead_cost' => 'decimal:2', 'transferred_cost' => 'decimal:2', 'variance' => 'decimal:2'];
+    protected $casts = ['planned_start' => 'date', 'planned_end' => 'date', 'actual_start' => 'date', 'actual_end' => 'date', 'scheduled_start' => 'date', 'scheduled_end' => 'date', 'quantity' => 'decimal:4', 'received_quantity' => 'decimal:4', 'scrap_quantity' => 'decimal:4', 'material_cost' => 'decimal:2', 'labour_cost' => 'decimal:2', 'overhead_cost' => 'decimal:2', 'transferred_cost' => 'decimal:2', 'variance' => 'decimal:2'];
 
     public function product(): BelongsTo
     {
@@ -80,6 +80,12 @@ class ProductionOrder extends Model
     public function wipBalance(): float
     {
         return round($this->accumulatedCost() - (float) $this->transferred_cost - (float) $this->variance, 2);
+    }
+
+    /** Costed at the standard it was released with, not at what it actually cost. */
+    public function atStandard(): bool
+    {
+        return $this->standard_unit_cost !== null && (float) $this->standard_unit_cost > 0;
     }
 
     public function remainingQuantity(): float

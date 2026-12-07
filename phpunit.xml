@@ -20,6 +20,10 @@
     <php>
         <env name="SYNC_SETTLE" value="0"/>
         <env name="APP_ENV" value="testing"/>
+        <!-- Tests never read the caches of "artisan optimize": a cached production config would point them at the real database. -->
+        <env name="APP_CONFIG_CACHE" value="bootstrap/cache/config.testing.php"/>
+        <env name="APP_ROUTES_CACHE" value="bootstrap/cache/routes.testing.php"/>
+        <env name="APP_EVENTS_CACHE" value="bootstrap/cache/events.testing.php"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="BROADCAST_CONNECTION" value="null"/>

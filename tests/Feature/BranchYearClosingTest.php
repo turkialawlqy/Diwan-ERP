@@ -14,6 +14,7 @@ use App\Services\Accounting\AccountingException;
 use App\Services\Accounting\AccountingReports;
 use App\Services\Accounting\AccountingSetupService;
 use App\Services\Accounting\AccountMap;
+use App\Services\Accounting\FiscalCalendar;
 use App\Services\Accounting\PostingService;
 use App\Services\Accounting\YearEndClosing;
 use App\Services\ActiveBranch;
@@ -370,6 +371,44 @@ class BranchYearClosingTest extends TestCase
         $service->close($year->fresh());
         $this->assertEquals([$this->a->id => 1000.0, $this->b->id => 400.0], $this->postedClosings());
         $this->assertLedgerClosedWith(1400);
+    }
+
+    public function test_a_deleted_branch_with_entries_in_the_year_is_closed_with_it(): void
+    {
+        $this->b->delete();
+        $year = FiscalYear::firstOrFail();
+        $rows = collect(app(YearEndClosing::class)->branchStatus($year));
+        $this->assertContains($this->b->id, $rows->pluck('branch_id')->all());
+
+        app(YearEndClosing::class)->close($year);
+
+        $this->assertEquals([$this->a->id => 1000.0, $this->b->id => 400.0], $this->postedClosings());
+        $this->assertTrue($year->fresh()->isClosed());
+        $this->assertLedgerClosedWith(1400);
+    }
+
+    public function test_a_reversal_on_a_branch_closed_for_the_year_lands_today_not_behind_its_closing_entry(): void
+    {
+        $sale = $this->sale($this->a, 300);
+        $second = $this->sale($this->a, 100);
+        $this->sale($this->b, 50, 'draft');
+        $year = FiscalYear::firstOrFail();
+        app(YearEndClosing::class)->close($year, 'passed');
+        $this->assertFalse($year->fresh()->isClosed());
+
+        // Riyadh is closed for 2026 while the year's periods are still open for Jeddah.
+        $reversal = app(PostingService::class)->reverse($sale);
+        $this->assertSame('2027-01-10', Carbon::parse($reversal->date)->toDateString());
+        $this->assertSame('2027-01-10', app(FiscalCalendar::class)->reversalDate('2026-03-05', $this->company->id, $this->a->id));
+        $this->assertSame('2026-03-05', app(FiscalCalendar::class)->reversalDate('2026-03-05', $this->company->id, $this->b->id));
+        // Forced onto the closed year, it is refused like any other posting.
+        $this->assertThrows(fn () => app(PostingService::class)->reverse($second, '2026-12-31'), AccountingException::class);
+
+        // The rest of the year closes; Riyadh's result of 2026 is the one that was closed.
+        JournalEntry::withoutGlobalScopes()->where('status', 'draft')->each(fn ($e) => $e->lines()->delete() && $e->delete());
+        app(YearEndClosing::class)->close($year->fresh());
+        $this->assertTrue($year->fresh()->isClosed());
+        $this->assertEquals(1400.0, $this->postedClosings()[$this->a->id]);
     }
 
     public function test_a_closed_branch_refuses_posting_while_other_branches_still_post(): void

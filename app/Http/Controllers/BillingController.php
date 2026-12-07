@@ -6,6 +6,7 @@ use App\Jobs\ExportCompanyData;
 use App\Models\DataExport;
 use App\Models\SubscriptionInvoice;
 use App\Models\SubscriptionPlan;
+use App\Services\Documents\PdfRenderer;
 use App\Services\Saas\DomainVerifier;
 use App\Services\Saas\Payments\MoyasarGateway;
 use App\Services\Saas\PlanGuard;
@@ -62,7 +63,15 @@ class BillingController extends Controller
             ? 'data:image/png;base64,'.base64_encode((new Png)->output(new QrCode($invoice->qr, QrCode::ERROR_CORRECTION_MEDIUM), 240))
             : null;
 
-        return response()->view('billing.invoice', ['invoice' => $invoice, 'platform' => config('saas.platform'), 'qr' => $qr]);
+        $data = ['invoice' => $invoice, 'platform' => config('saas.platform'), 'qr' => $qr, 'pdf' => request()->boolean('pdf')];
+        // It prints as a PDF made on the server (the page itself is never sent to the printer).
+        if ($data['pdf']) {
+            $content = app(PdfRenderer::class)->render('billing.invoice', $data, [], 'فاتورة ضريبية '.$invoice->number);
+
+            return response($content, 200, ['Content-Type' => 'application/pdf', 'Content-Disposition' => 'inline; filename="'.$invoice->number.'.pdf"', 'Cache-Control' => 'private, no-store']);
+        }
+
+        return response()->view('billing.invoice', $data);
     }
 
     public function requestPlan(Request $request, SubscriptionService $subscriptions)

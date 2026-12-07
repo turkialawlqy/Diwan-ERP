@@ -18,15 +18,22 @@ class ProjectBillingController extends Controller
     {
         $validated = $request->validate([
             'billing_date' => 'required|date',
+            'exchange_rate' => 'nullable|numeric|gt:0|max:100000',
             'period_from' => 'nullable|date',
             'period_to' => 'nullable|date|after_or_equal:period_from',
             'notes' => 'nullable|string|max:2000',
-            'lines' => 'required|array|min:1|max:5000',
+            'materials_on_site' => 'nullable|numeric|min:0',
+            'is_final' => 'nullable|boolean',
+            'deductions' => 'nullable|array|max:20',
+            'deductions.*.kind' => 'required|in:penalty,other',
+            'deductions.*.description' => 'required|string|max:255',
+            'deductions.*.amount' => 'required|numeric|gt:0',
+            'lines' => 'nullable|array|max:5000',
             'lines.*.boq_item_id' => 'required|integer',
             'lines.*.current_quantity' => 'required|numeric|min:0',
         ]);
 
-        $billing = $this->projects->draftBilling($project, $validated, $validated['lines']);
+        $billing = $this->projects->draftBilling($project, $validated, $validated['lines'] ?? []);
 
         return redirect()->route('projects.billings.show', [$project->id, $billing->id])->with('success', "تم إعداد المستخلص {$billing->number} كمسودة");
     }
@@ -37,7 +44,7 @@ class ProjectBillingController extends Controller
 
         return Inertia::render('Projects/Billing', [
             'project' => $project->load('customer:id,name,tax_number'),
-            'billing' => $billing->load(['items.boqItem', 'invoice:id,invoice_number,zatca_status,zatca_qr,total']),
+            'billing' => $billing->load(['deductionLines', 'items.boqItem', 'invoice:id,invoice_number,zatca_status,zatca_qr,total']),
             'company' => app(TenantManager::class)->getCompany()?->only(['name', 'tax_number']),
         ]);
     }

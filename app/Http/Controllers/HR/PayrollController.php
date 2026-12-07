@@ -4,6 +4,7 @@ namespace App\Http\Controllers\HR;
 
 use App\Http\Controllers\Controller;
 use App\Models\BankAccount;
+use App\Models\Branch;
 use App\Models\Employee;
 use App\Models\EmployeeAdjustment;
 use App\Models\Payroll;
@@ -27,7 +28,8 @@ class PayrollController extends Controller
     public function index(Request $request): Response
     {
         return Inertia::render('HR/Payroll/Index', [
-            'payrolls' => Payroll::withCount('items')->orderByDesc('year')->orderByDesc('month')->paginate($this->perPage($request)),
+            'payrolls' => Payroll::with('branchScope:id,name_ar')->withCount('items')->orderByDesc('year')->orderByDesc('month')->orderBy('scope_branch_id')->paginate($this->perPage($request)),
+            'branches' => Branch::where('is_active', true)->orderBy('id')->get(['id', 'name_ar']),
             'stats' => [
                 'employees' => Employee::where('status', 'active')->count(),
                 'monthly_wages' => (float) Employee::where('status', 'active')->sum('total_salary'),
@@ -42,16 +44,28 @@ class PayrollController extends Controller
             'month' => 'required|integer|min:1|max:12',
             'year' => 'required|integer|min:2020|max:2100',
             'notes' => 'nullable|string|max:500',
+            // Empty: one run for the whole company; a branch: a run of that branch's employees only.
+            'branch_id' => 'nullable|tenant_exists:branches,id',
         ]);
-        $payroll = $this->payrolls->generate((int) $validated['year'], (int) $validated['month'], $validated['notes'] ?? null);
+        $payroll = $this->payrolls->generate((int) $validated['year'], (int) $validated['month'], $validated['notes'] ?? null, ((int) ($validated['branch_id'] ?? 0)) ?: null);
 
         return redirect()->route('hr.payroll.show', $payroll->id)->with('success', "تم إعداد مسير الرواتب {$payroll->payroll_number} كمسودة");
     }
 
-    public function show(Payroll $payroll): Response
+    public function show(Request $request, Payroll $payroll): Response
     {
+        $search = trim((string) $request->input('search'));
+
         return Inertia::render('HR/Payroll/Show', [
-            'payroll' => $payroll->load(['items.employee:id,name,employee_number,nationality,iban']),
+            'payroll' => $payroll,
+            // A page of lines at a time (a run of thousands is not sent whole), with the totals of the whole run.
+            'items' => PayrollItem::with('employee:id,name,employee_number,nationality,iban')->where('payroll_id', $payroll->id)
+                ->when($search !== '', fn ($q) => $q->whereHas('employee', fn ($e) => $e->where('name', 'like', "%{$search}%")->orWhere('employee_number', 'like', "%{$search}%")))
+                ->orderBy('id')->paginate(min(200, max(10, (int) $request->input('per_page', 100))))->withQueryString(),
+            'totals' => PayrollItem::where('payroll_id', $payroll->id)->selectRaw('COUNT(*) as lines, COALESCE(SUM(basic_salary), 0) as basic_salary, COALESCE(SUM(allowances), 0) as allowances,
+                COALESCE(SUM(overtime), 0) as overtime, COALESCE(SUM(bonuses), 0) as bonuses, COALESCE(SUM(absence_deduction), 0) as absence_deduction,
+                COALESCE(SUM(gross_salary), 0) as gross_salary, COALESCE(SUM(other_deductions), 0) as other_deductions')->first(),
+            'search' => $search,
             'adjustments' => EmployeeAdjustment::with('employee:id,name')->where('year', $payroll->year)->where('month', $payroll->month)->get(),
             'employees' => Employee::where('status', '!=', 'terminated')->orderBy('name')->get(['id', 'name']),
             'bankAccounts' => BankAccount::where('is_active', true)->get(['id', 'name', 'type']),
@@ -68,6 +82,9 @@ class PayrollController extends Controller
 
     public function approve(Payroll $payroll)
     {
+        // Worked out again before anything else, so that the approval asked for is for the amount really posted.
+        $this->payrolls->assertFresh($payroll);
+        $payroll->refresh();
         app(ApprovalGate::class)->check('payroll', ApprovalGate::keyOf($payroll), (float) $payroll->net_total, "مسير رواتب {$payroll->month}/{$payroll->year}");
         $this->payrolls->approve($payroll);
 
@@ -81,12 +98,26 @@ class PayrollController extends Controller
         return back()->with('success', 'أُلغي اعتماد المسير وعُكس قيده؛ يمكنك تعديله وإعادة اعتماده.');
     }
 
+    public function unpay(Payroll $payroll)
+    {
+        $this->payrolls->unpay($payroll);
+
+        return back()->with('success', 'أُلغي صرف المسير وعُكس قيد الصرف؛ المسير معتمد بانتظار الصرف.');
+    }
+
+    public function destroy(Payroll $payroll)
+    {
+        $this->payrolls->deleteDraft($payroll);
+
+        return redirect()->route('hr.payroll.index')->with('success', 'حُذفت مسودة المسير');
+    }
+
     public function pay(Request $request, Payroll $payroll)
     {
-        $validated = $request->validate(['date' => 'required|date', 'bank_account_id' => ['nullable', BranchBox::of($payroll->branch_id)]]);
-        $this->payrolls->pay($payroll, $validated['bank_account_id'] ?? null, $validated['date']);
+        $validated = $request->validate(['date' => 'required|date', 'bank_account_id' => ['nullable', BranchBox::of($payroll->branch_id)], 'amount' => 'nullable|numeric|gt:0']);
+        $this->payrolls->pay($payroll, $validated['bank_account_id'] ?? null, $validated['date'], isset($validated['amount']) ? (float) $validated['amount'] : null);
 
-        return back()->with('success', 'تم صرف الرواتب');
+        return back()->with('success', $payroll->refresh()->status === 'paid' ? 'تم صرف الرواتب' : 'سُجّلت دفعة من صافي المسير؛ الباقي بانتظار الصرف.');
     }
 
     public function storeAdjustment(Request $request, Payroll $payroll)
@@ -110,7 +141,7 @@ class PayrollController extends Controller
             }
         }
         EmployeeAdjustment::create($validated + ['year' => $payroll->year, 'month' => $payroll->month, 'created_by' => auth()->id()]);
-        $this->payrolls->recalculate($payroll);
+        $this->payrolls->recalculateEmployee($payroll, (int) $validated['employee_id']);
 
         return back()->with('success', 'تم تسجيل التعديل وإعادة الاحتساب');
     }
@@ -119,7 +150,7 @@ class PayrollController extends Controller
     {
         abort_unless($payroll->status === 'draft' && $adjustment->year == $payroll->year && $adjustment->month == $payroll->month, 422);
         $adjustment->delete();
-        $this->payrolls->recalculate($payroll);
+        $this->payrolls->recalculateEmployee($payroll, (int) $adjustment->employee_id);
 
         return back()->with('success', 'تم حذف التعديل');
     }
@@ -134,6 +165,10 @@ class PayrollController extends Controller
         $bank = $request->query('format') === 'bank';
         // Mudad is the Saudi wage-protection file; the bank file is for every country.
         abort_if(! $bank && ! CountryFeatures::has('wps', TaxProfile::forBranch($payroll->branch_id ?: null)), 404);
+        // The file pays what was approved: a draft can still change after the bank has the file.
+        if ($payroll->status === 'draft') {
+            return back()->withErrors(['wps' => 'اعتمد المسير أولاً؛ ملف الرواتب يُصدَّر من مسير معتمد حتى لا يختلف المدفوع عن المرحَّل.']);
+        }
         if ($issues = $this->payrolls->wpsIssues($payroll)) {
             return back()->withErrors(['wps' => implode("\n", array_slice($issues, 0, 30))]);
         }
@@ -155,6 +190,7 @@ class PayrollController extends Controller
             'payroll' => $payroll,
             'item' => $item->load('employee:id,name,employee_number,job_title,national_id,iban,bank_name,hire_date'),
             'company' => app(TenantManager::class)->getCompany()?->only(['name', 'tax_number', 'commercial_registration']),
+            'pdfUrl' => route('documents.pdf', ['type' => 'payslip', 'id' => $item->id]),
         ]);
     }
 }

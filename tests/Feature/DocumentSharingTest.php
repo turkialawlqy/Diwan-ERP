@@ -169,7 +169,8 @@ class DocumentSharingTest extends TestCase
 
         $this->get(route('documents.pdf', ['type' => 'invoice', 'id' => $invoice->id]))->assertForbidden();
         $this->postJson(route('documents.send', ['type' => 'invoice', 'id' => $invoice->id]), ['channel' => 'whatsapp', 'phone' => '0551234567'])->assertForbidden();
-        $this->get(route('documents.pdf', ['type' => 'unknown', 'id' => 1]))->assertForbidden();
+        // The keeper prints stock documents (goods receipts), so the route is open to them: a type that does not exist is not found.
+        $this->get(route('documents.pdf', ['type' => 'unknown', 'id' => 1]))->assertNotFound();
     }
 
     public function test_statement_includes_credit_notes_and_amount_in_words(): void

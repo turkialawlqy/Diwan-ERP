@@ -33,6 +33,7 @@ class Supplier extends Model
         'is_non_resident',
         'wht_category',
         'country',
+        'supplier_group_id',
     ];
 
     protected $casts = [

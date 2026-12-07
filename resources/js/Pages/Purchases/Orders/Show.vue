@@ -19,7 +19,7 @@ const props = defineProps({ order: Object, receipts: Array, invoices: Array, app
 const canReceive = computed(() => ['approved', 'pending', 'partially_received', 'partially_invoiced'].includes(props.order.status));
 const remove = () => { if (confirm(t('p_orders_show.confirm_trash'))) router.delete(route('purchases.orders.destroy', props.order.id)); };
 const act = (name, message) => { if (!message || confirm(message)) router.post(route(name, props.order.id)); };
-const printPage = () => window.print();
+const printPage = () => window.open(route('documents.pdf', { type: 'purchase_order', id: props.order.id }), '_blank');
 
 const open = ref(false);
 const form = useForm({
@@ -64,7 +64,7 @@ const receive = () => form.transform((d) => ({ ...d, lines: d.lines.map(({ name,
                     <div><div class="text-slate-400">{{ $t('p_orders_show.supplier') }}</div><b>{{ order.supplier?.name }}</b></div>
                     <div><div class="text-slate-400">{{ $t('p_orders_show.date') }}</div><b class="font-mono">{{ date(order.order_date) }}</b></div>
                     <div><div class="text-slate-400">{{ $t('p_orders_show.expected_supply') }}</div><b class="font-mono">{{ date(order.expected_delivery_date) }}</b></div>
-                    <div><div class="text-slate-400">{{ $t('p_orders_show.warehouse') }}</div><b>{{ order.warehouse?.name_ar || '—' }}</b></div>
+                    <div><div class="text-slate-400">{{ $t('p_orders_show.warehouse') }}</div><b>{{ order.warehouse?.name_ar || '—' }}</b></div><div v-if="order.project"><div class="text-slate-400">{{ $t('p_orders_form.project') }}</div><b class="font-mono">{{ order.project.code }}</b> {{ order.project.name }}</div>
                 </div>
                 <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden">
                     <table class="w-full text-xs">

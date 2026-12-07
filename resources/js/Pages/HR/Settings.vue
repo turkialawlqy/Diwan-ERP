@@ -93,6 +93,7 @@ const inp = 'w-full rounded-xl border-slate-200 text-xs font-mono';
                     <label>{{ $t('hrset.days_per_year') }}<input v-model.number="forms['hr.annual_leave'].days" type="text" inputmode="decimal" data-num :class="inp" /></label>
                     <label>{{ $t('hrset.after_the_length_of_service') }}<input v-model.number="forms['hr.annual_leave'].senior_days" type="text" inputmode="decimal" data-num :class="inp" /></label>
                     <label>{{ $t('hrset.after_years') }}<input v-model.number="forms['hr.annual_leave'].senior_after_years" type="text" inputmode="decimal" data-num :class="inp" /></label>
+                    <label class="col-span-3">{{ $t('hrset.carry_over_max') }}<input v-model.number="forms['hr.annual_leave'].carry_over_max" type="text" inputmode="decimal" data-num :class="inp" /><span class="text-slate-400">{{ $t('hrset.carry_over_max_h') }}</span></label>
                 </div>
                 <p v-for="k in ['days', 'senior_days', 'senior_after_years']" :key="k" class="text-rose-600">{{ err(k)?.[0] }}</p>
                 <p class="text-slate-400 mt-1">{{ $t('hrset.statutory_colon', { days: groups['hr.annual_leave'].default.days, senior: groups['hr.annual_leave'].default.senior_days, years: groups['hr.annual_leave'].default.senior_after_years }) }}</p>
@@ -149,6 +150,43 @@ const inp = 'w-full rounded-xl border-slate-200 text-xs font-mono';
                     <span>{{ h.name }} <span class="font-mono text-slate-400">{{ date(h.start_date) }} → {{ date(h.end_date) }}</span></span>
                     <button v-if="$can('hr.settings.manage')" @click="removeHoliday(h)" class="text-rose-600">✕</button>
                 </div>
+            </div>
+
+            <!-- Overtime pricing -->
+            <div class="bg-white border border-slate-200 rounded-2xl p-4">
+                <div class="flex justify-between mb-1"><h3 class="font-black text-slate-700">{{ $t('hrset.overtime_pricing') }}</h3><span v-if="groups['hr.overtime'].overridden" class="text-indigo-600 font-bold">{{ $t('hrset.customised_for_the_company') }}</span></div>
+                <p class="text-slate-400 mb-3">{{ $t('hrset.overtime_pricing_h') }}</p>
+                <label class="flex items-start gap-2 mb-2"><input v-model="forms['hr.overtime'].mode" type="radio" value="premium" class="mt-0.5" /><span><b>{{ $t('hrset.ot_by_percentage') }}</b><span class="block text-slate-400">{{ $t('hrset.ot_by_percentage_h', { n0: forms['hr.overtime_premium'].value }) }}</span></span></label>
+                <label class="flex items-start gap-2 mb-2"><input v-model="forms['hr.overtime'].mode" type="radio" value="premium_amount" class="mt-0.5" /><span><b>{{ $t('hrset.ot_by_amount') }}</b><span class="block text-slate-400">{{ $t('hrset.ot_by_amount_h') }}</span></span></label>
+                <label v-if="forms['hr.overtime'].mode === 'premium_amount'" class="block mb-2">{{ $t('hrset.ot_premium_amount') }}<input v-model.number="forms['hr.overtime'].premium_amount" type="text" inputmode="decimal" data-num :class="inp" /></label>
+                <p v-if="err('premium_amount')" class="text-rose-600">{{ err('premium_amount')[0] }}</p>
+                <label class="flex items-start gap-2 mb-2"><input v-model="forms['hr.overtime'].mode" type="radio" value="fixed" class="mt-0.5" /><span><b>{{ $t('hrset.ot_fixed_rate') }}</b><span class="block text-slate-400">{{ $t('hrset.ot_fixed_rate_h') }}</span></span></label>
+                <label v-if="forms['hr.overtime'].mode === 'fixed'" class="block mb-2">{{ $t('hrset.ot_rate_per_hour') }}<input v-model.number="forms['hr.overtime'].fixed_rate" type="text" inputmode="decimal" data-num :class="inp" /></label>
+                <p v-if="err('fixed_rate')" class="text-rose-600">{{ err('fixed_rate')[0] }}</p>
+                <label class="flex items-start gap-2 mt-3"><input v-model="forms['hr.overtime'].requires_approval" type="checkbox" class="rounded mt-0.5" /><span><b>{{ $t('hrset.ot_requires_approval') }}</b><span class="block text-slate-400">{{ $t('hrset.ot_requires_approval_h') }}</span></span></label>
+                <div v-if="$can('hr.settings.manage')" class="flex gap-2 mt-3"><button @click="save('hr.overtime')" class="flex-1 px-3 py-2 rounded-xl bg-indigo-600 text-white font-bold">{{ $t('hrset.save') }}</button><button v-if="groups['hr.overtime'].overridden" @click="reset('hr.overtime')" class="px-3 py-2 rounded-xl border font-bold">{{ $t('hrset.restore_statutory') }}</button></div>
+            </div>
+
+            <!-- Self attendance and reduced hours -->
+            <div class="bg-white border border-slate-200 rounded-2xl p-4">
+                <div class="flex justify-between mb-1"><h3 class="font-black text-slate-700">{{ $t('hrset.attendance_rules') }}</h3><span v-if="groups['hr.attendance'].overridden" class="text-indigo-600 font-bold">{{ $t('hrset.customised_for_the_company') }}</span></div>
+                <label class="flex items-start gap-2 mb-3"><input v-model="forms['hr.attendance'].self_punch" type="checkbox" class="rounded mt-0.5" /><span><b>{{ $t('hrset.self_punch') }}</b><span class="block text-slate-400">{{ $t('hrset.self_punch_h') }}</span></span></label>
+                <p class="font-bold text-slate-700">{{ $t('hrset.reduced_hours') }}</p>
+                <p class="text-slate-400 mb-2">{{ $t('hrset.reduced_hours_h') }}</p>
+                <div class="grid grid-cols-3 gap-2">
+                    <label>{{ $t('hrset.from') }}<DatePicker v-model="forms['hr.attendance'].ramadan_start" :class="inp" /></label>
+                    <label>{{ $t('hrset.until') }}<DatePicker v-model="forms['hr.attendance'].ramadan_end" :class="inp" /></label>
+                    <label>{{ $t('hrset.hours_a_day') }}<input v-model.number="forms['hr.attendance'].ramadan_hours" type="text" inputmode="decimal" data-num :class="inp" /></label>
+                </div>
+                <p v-for="k in ['ramadan_start', 'ramadan_end', 'ramadan_hours']" :key="k" v-show="err(k)" class="text-rose-600">{{ err(k)?.[0] }}</p>
+                <div v-if="$can('hr.settings.manage')" class="flex gap-2 mt-3"><button @click="save('hr.attendance')" class="flex-1 px-3 py-2 rounded-xl bg-indigo-600 text-white font-bold">{{ $t('hrset.save') }}</button><button v-if="groups['hr.attendance'].overridden" @click="reset('hr.attendance')" class="px-3 py-2 rounded-xl border font-bold">{{ $t('hrset.restore_statutory') }}</button></div>
+            </div>
+
+            <!-- Leave approval chain -->
+            <div class="bg-white border border-slate-200 rounded-2xl p-4">
+                <div class="flex justify-between mb-1"><h3 class="font-black text-slate-700">{{ $t('hrset.leave_approval') }}</h3><span v-if="groups['hr.leave_approval'].overridden" class="text-indigo-600 font-bold">{{ $t('hrset.customised_for_the_company') }}</span></div>
+                <label class="flex items-start gap-2"><input v-model="forms['hr.leave_approval'].manager_first" type="checkbox" class="rounded mt-0.5" /><span><b>{{ $t('hrset.manager_first') }}</b><span class="block text-slate-400">{{ $t('hrset.manager_first_h') }}</span></span></label>
+                <div v-if="$can('hr.settings.manage')" class="flex gap-2 mt-3"><button @click="save('hr.leave_approval')" class="flex-1 px-3 py-2 rounded-xl bg-indigo-600 text-white font-bold">{{ $t('hrset.save') }}</button><button v-if="groups['hr.leave_approval'].overridden" @click="reset('hr.leave_approval')" class="px-3 py-2 rounded-xl border font-bold">{{ $t('hrset.restore_statutory') }}</button></div>
             </div>
 
             <!-- Late deduction -->

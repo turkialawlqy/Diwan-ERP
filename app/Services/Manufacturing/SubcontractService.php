@@ -3,6 +3,7 @@
 namespace App\Services\Manufacturing;
 
 use App\Models\Bom;
+use App\Models\Product;
 use App\Models\SubcontractOrder;
 use App\Models\Supplier;
 use App\Services\Accounting\PostingService;
@@ -60,11 +61,11 @@ class SubcontractService
     /** Send the planned materials to the subcontractor. */
     public function send(SubcontractOrder $order, ?string $date = null): SubcontractOrder
     {
-        if ($order->status !== 'draft') {
-            throw ValidationException::withMessages(['order' => 'الإرسال لأمر في حالة مسودة.']);
-        }
-
         return DB::transaction(function () use ($order, $date) {
+            $this->lock($order);
+            if ($order->status !== 'draft') {
+                throw ValidationException::withMessages(['order' => 'الإرسال لأمر في حالة مسودة.']);
+            }
             foreach ($order->materials()->get() as $m) {
                 $left = round((float) $m->planned_quantity - (float) $m->sent_quantity, 4);
                 if ($left > 0) {
@@ -81,17 +82,18 @@ class SubcontractService
     /** Take delivery of finished goods. */
     public function receive(SubcontractOrder $order, float $quantity, ?string $date = null, ?string $notes = null)
     {
-        if (! in_array($order->status, ['sent', 'partially_received'], true)) {
-            throw ValidationException::withMessages(['order' => 'لم تُرسل المواد بعد أو اكتمل الأمر.']);
-        }
         $quantity = round($quantity, 4);
-        $left = round((float) $order->quantity - (float) $order->received_quantity, 4);
-        if ($quantity <= 0 || $quantity > $left + 0.00005) {
-            throw ValidationException::withMessages(['quantity' => 'الكمية المستلمة أكبر من المتبقي في الأمر.']);
-        }
         $date = Carbon::parse($date ?? now());
 
-        return DB::transaction(function () use ($order, $quantity, $date, $notes, $left) {
+        return DB::transaction(function () use ($order, $quantity, $date, $notes) {
+            $this->lock($order);
+            if (! in_array($order->status, ['sent', 'partially_received'], true)) {
+                throw ValidationException::withMessages(['order' => 'لم تُرسل المواد بعد أو اكتمل الأمر.']);
+            }
+            $left = round((float) $order->quantity - (float) $order->received_quantity, 4);
+            if ($quantity <= 0 || $quantity > $left + 0.00005) {
+                throw ValidationException::withMessages(['quantity' => 'الكمية المستلمة أكبر من المتبقي في الأمر.']);
+            }
             $share = $quantity / max(0.0001, (float) $order->quantity);
             $materialCost = 0.0;
             foreach ($order->materials()->get() as $m) {
@@ -101,7 +103,7 @@ class SubcontractService
                     $use = round((float) $m->sent_quantity - (float) $m->consumed_quantity, 4);
                 }
                 if ($use > 0) {
-                    $materialCost += $this->stock->issue(['product_id' => $m->product_id, 'warehouse_id' => $order->vendor_warehouse_id, 'quantity' => $use, 'type' => 'subcontract_out', 'date' => $date, 'source' => $order, 'reference' => $order->order_number]);
+                    $materialCost += $this->stock->issue(Tracking::issue(Product::findOrFail($m->product_id), (int) $order->vendor_warehouse_id, $use) + ['product_id' => $m->product_id, 'warehouse_id' => $order->vendor_warehouse_id, 'quantity' => $use, 'type' => 'subcontract_out', 'date' => $date, 'source' => $order, 'reference' => $order->order_number]);
                     $m->update(['consumed_quantity' => (float) $m->consumed_quantity + $use]);
                 }
             }
@@ -109,7 +111,8 @@ class SubcontractService
             $service = round($quantity * (float) $order->service_price, 2);
             $total = round($materialCost + $service, 2);
 
-            $this->stock->receive(['product_id' => $order->product_id, 'warehouse_id' => $order->output_warehouse_id, 'quantity' => $quantity, 'unit_cost' => $total / $quantity, 'type' => 'subcontract_in', 'date' => $date, 'source' => $order, 'reference' => $order->order_number]);
+            // A tracked product arrives under a batch (or serials) named after the order; its value is the entry's, to the halala.
+            $this->stock->receive(Tracking::output(Product::findOrFail($order->product_id), $order->order_number, $quantity) + ['product_id' => $order->product_id, 'warehouse_id' => $order->output_warehouse_id, 'quantity' => $quantity, 'unit_cost' => $total / $quantity, 'total_cost' => $total, 'type' => 'subcontract_in', 'date' => $date, 'source' => $order, 'reference' => $order->order_number]);
 
             $lines = [['role' => 'inventory', 'debit' => $total]];
             if ($materialCost > 0) {
@@ -135,11 +138,11 @@ class SubcontractService
     /** Cancel an order nothing was received on; materials come back to the source warehouse. */
     public function cancel(SubcontractOrder $order): SubcontractOrder
     {
-        if (! in_array($order->status, ['draft', 'sent'], true) || $order->receipts()->exists()) {
-            throw ValidationException::withMessages(['order' => 'لا يمكن إلغاء أمر استُلمت منه بضاعة.']);
-        }
-
         return DB::transaction(function () use ($order) {
+            $this->lock($order);
+            if (! in_array($order->status, ['draft', 'sent'], true) || $order->receipts()->exists()) {
+                throw ValidationException::withMessages(['order' => 'لا يمكن إلغاء أمر استُلمت منه بضاعة.']);
+            }
             foreach ($order->materials()->get() as $m) {
                 if ((float) $m->sent_quantity > 0) {
                     $this->stock->transfer($m->product_id, $order->vendor_warehouse_id, $order->source_warehouse_id, (float) $m->sent_quantity, ['source' => $order, 'reference' => $order->order_number]);
@@ -150,5 +153,14 @@ class SubcontractService
 
             return $order;
         });
+    }
+
+    /**
+     * First thing a change does: two clicks on one order go one after the other, and the second decides on the row
+     * as the first left it (a double "send" finds the order sent; a second delivery sees what is left).
+     */
+    protected function lock(SubcontractOrder $order): SubcontractOrder
+    {
+        return $order->setRawAttributes($order->newQueryWithoutScopes()->whereKey($order->getKey())->lockForUpdate()->firstOrFail()->getAttributes(), true);
     }
 }

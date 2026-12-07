@@ -17,9 +17,9 @@ use Inertia\Response;
 
 class RoutingController extends Controller
 {
-    public function index(): Response
+    public function index(Request $request): Response
     {
-        return Inertia::render('Manufacturing/Routings/Index', ['routings' => Routing::with('product:id,name_ar')->withCount('operations')->orderBy('code')->get()]);
+        return Inertia::render('Manufacturing/Routings/Index', ['routings' => Routing::with('product:id,name_ar')->withCount('operations')->orderBy('code')->paginate($this->perPage($request, 50))->withQueryString()]);
     }
 
     public function create(): Response

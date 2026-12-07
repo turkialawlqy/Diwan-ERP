@@ -29,10 +29,13 @@ class FreeformRenderer
     /** @return string[] one HTML fragment per page */
     public function pages(array $layout, array $data, Company $company): array
     {
-        $tables = array_values(array_filter($layout['elements'], fn ($e) => $e['type'] === 'table'));
+        $tables = array_values(array_filter($layout['elements'], fn ($e) => $e['type'] === 'table' && $e['pages'] !== 'summary'));
         $perPage = $tables ? FreeformLayout::rowsPerPage($tables[0]) : PHP_INT_MAX;
         $chunks = $tables && $data['items'] ? array_chunk($data['items'], $perPage) : [$data['items']];
-        $total = count($chunks);
+        // A closing page (cover sheet / summary by section) when the design has elements for it.
+        $closing = (bool) array_filter($layout['elements'], fn ($e) => $e['pages'] === 'summary');
+        $itemPages = count($chunks);
+        $total = $itemPages + ($closing ? 1 : 0);
         $logo = $company->logoPath() ? Storage::disk('public')->path($company->logoPath()) : null;
         $qr = $data['qr'] ? $this->qrImage($data['qr']) : null;
 
@@ -41,7 +44,19 @@ class FreeformRenderer
             $fields = $data['fields'] + ['page.number' => (string) ($i + 1), 'page.total' => (string) $total];
             $html = $this->background($layout['page']);
             foreach ($layout['elements'] as $el) {
-                if ($this->onPage($el['pages'], $i, $total)) {
+                if ($this->onPage($el['pages'], $i, $itemPages)) {
+                    $html .= $this->element($el, $fields, $rows, $logo, $qr, $layout['page']['font']);
+                }
+            }
+            $pages[] = $html;
+        }
+        if ($closing) {
+            // Its own elements, plus what repeats on every page (header, signatures) except the items table.
+            $fields = $data['fields'] + ['page.number' => (string) $total, 'page.total' => (string) $total];
+            $html = $this->background($layout['page']);
+            foreach ($layout['elements'] as $el) {
+                if ($el['pages'] === 'summary' || ($el['pages'] === 'all' && $el['type'] !== 'table')) {
+                    $rows = $el['type'] === 'table' ? $this->fitted($data['summary'] ?? [], FreeformLayout::rowsPerPage($el)) : [];
                     $html .= $this->element($el, $fields, $rows, $logo, $qr, $layout['page']['font']);
                 }
             }
@@ -51,6 +66,12 @@ class FreeformRenderer
         return $pages;
     }
 
+    /** The summary is one table on one page: when it has more rows than fit, its closing (total) row is kept. */
+    protected function fitted(array $rows, int $fit): array
+    {
+        return count($rows) <= $fit ? $rows : [...array_slice($rows, 0, $fit - 1), end($rows)];
+    }
+
     protected function onPage(string $rule, int $index, int $total): bool
     {
         return match ($rule) {
@@ -58,6 +79,7 @@ class FreeformRenderer
             'last' => $index === $total - 1,
             'not_first' => $index > 0,
             'not_last' => $index < $total - 1,
+            'summary' => false,
             default => true,
         };
     }
@@ -191,6 +213,11 @@ class FreeformRenderer
         $body = '';
         foreach ($rows as $r => $row) {
             $bg = $el['stripe'] && $r % 2 ? 'background-color:'.$el['stripe'].';' : '';
+            // A total or heading row of a report: bold, on its own background.
+            $strong = ! empty($row['_bold']);
+            if ($strong) {
+                $bg = 'font-weight:bold;'.(($el['total_bg'] ?? null) ? 'background-color:'.$el['total_bg'].';' : '');
+            }
             $body .= '<tr>';
             foreach ($columns as $i => $col) {
                 $side = $el['col_lines'] && $i < $last ? $edge.$grid.';' : '';

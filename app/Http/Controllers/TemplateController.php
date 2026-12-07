@@ -2,16 +2,15 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Invoice;
 use App\Models\PrintTemplate;
 use App\Services\Documents\FreeformLayout;
 use App\Services\Documents\FreeformPresets;
 use App\Services\Documents\FreeformTemplates;
 use App\Services\Documents\TemplateData;
 use App\Services\Reports\ExtraReports;
+use App\Services\Reports\ReportFreeform;
 use App\Services\Reports\ReportTemplates;
 use App\Services\Saas\PlanGuard;
-use App\Services\Tax\TaxProfile;
 use App\Services\TenantManager;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -33,21 +32,36 @@ class TemplateController extends Controller
             ->where('template_type', 'not like', ReportTemplates::PREFIX.'%')
             ->latest()
             ->get();
-        $designed = PrintTemplate::where('template_type', 'like', ReportTemplates::PREFIX.'%')->get()->keyBy(fn ($t) => ReportTemplates::keyOf($t));
-
-        // Ensure each template has valid layout_data
-        foreach ($templates as $t) {
-            if (empty($t->layout_data)) {
-                $t->layout_data = PrintTemplate::getDefaultLayoutData();
-                $t->save();
-            }
+        // Every report has its free design in the list, ready to open and edit.
+        $reportKeys = collect(ReportTemplates::TITLES)->keys()->filter(fn ($key) => $this->reportModuleOn($key))->values()->all();
+        if ($companyId) {
+            app(ReportTemplates::class)->ensureAll($reportKeys, (int) $companyId);
         }
+        $designs = PrintTemplate::where('template_type', 'like', ReportTemplates::PREFIX.'%')->get()->filter(fn ($t) => ReportTemplates::isFreeform($t))->keyBy(fn ($t) => ReportTemplates::keyOf($t));
 
         return Inertia::render('Templates/Index', [
             'templates' => $templates,
-            // Every report of the catalog: designed (its design) or printed the standard way.
-            'reports' => collect(ReportTemplates::TITLES)->filter(fn ($title, $key) => $this->reportModuleOn($key))->map(fn ($title, $key) => ['key' => $key, 'title' => $title, 'template_id' => $designed[$key]->id ?? null])->values(),
+            'documentKinds' => $this->documentKinds(),
+            // Every report of the catalog with its design: edited by the company, or still the ready one.
+            'reports' => collect($reportKeys)->map(fn ($key) => ['key' => $key, 'title' => ReportTemplates::TITLES[$key], 'template_id' => $designs[$key]->id ?? null,
+                'edited' => isset($designs[$key]) && ! ReportTemplates::isUntouched($designs[$key])])->values(),
         ]);
+    }
+
+    /** Document kinds of an optional module: offered only while the module is on. */
+    protected const KIND_MODULES = ['billing' => 'projects', 'sub_certificate' => 'projects', 'payslip' => 'hr', 'production_order' => 'manufacturing', 'pos_receipt' => 'pos'];
+
+    /**
+     * Every document kind a template can be made for (kind => name), so a kind added to TemplateData::KINDS shows in
+     * the screens without listing it again there.
+     */
+    protected function documentKinds(): array
+    {
+        $company = app(TenantManager::class)->getCompany();
+
+        return collect(TemplateData::KINDS)
+            ->reject(fn ($kind, $key) => isset(self::KIND_MODULES[$key]) && ! ($company && app(PlanGuard::class)->hasModuleHere($company, self::KIND_MODULES[$key])))
+            ->map(fn ($kind) => $kind[0])->all();
     }
 
     /** A report of a module that is switched off is not offered in the designer. */
@@ -63,92 +77,29 @@ class TemplateController extends Controller
         return true;
     }
 
-    /**
-     * Visual Template Designer.
-     */
+    /** Document kind a template left by the retired quick designer becomes when it is opened. */
+    protected const LEGACY_KINDS = ['invoice_a4' => 'invoice', 'invoice_thermal_80mm' => 'invoice', 'voucher' => 'receipt'];
+
+    /** The designer: elements placed anywhere on the page, for documents and reports alike. */
     public function designer(PrintTemplate $template)
     {
-        if (ReportTemplates::isReportType($template->template_type)) {
-            return redirect()->route('templates.reports.designer', $template);
+        if (! FreeformTemplates::isFreeform($template)) {
+            if (ReportTemplates::isReportType($template->template_type)) {
+                return redirect()->route('templates.reports.open', ReportTemplates::keyOf($template));
+            }
+            // A template of the retired quick designer starts over from the built-in layout of its document.
+            $kind = self::LEGACY_KINDS[$template->template_type] ?? $template->template_type;
+            $kind = isset(TemplateData::KINDS[$kind]) ? $kind : 'invoice';
+            $hasDefault = PrintTemplate::where('company_id', $template->company_id)->where('template_type', $kind)->where('is_default', true)->get()->contains(fn ($t) => FreeformTemplates::isFreeform($t));
+            $template->update([
+                'template_type' => $kind,
+                'layout_data' => ['mode' => 'freeform', 'freeform' => FreeformLayout::sanitize(FreeformPresets::for($kind), $template->company_id)],
+                'is_default' => $template->is_default && ! $hasDefault,
+            ]);
+            session()->flash('success', 'حُوِّل هذا القالب إلى التصميم الحر وبدأ من التصميم الجاهز لمستنده.');
         }
 
-        if (FreeformTemplates::isFreeform($template)) {
-            return app(FreeformTemplateController::class)->designer($template);
-        }
-
-        $tenantManager = app(TenantManager::class);
-        $company = $tenantManager->getCompany();
-        $companyId = $tenantManager->getTenantId();
-
-        if (empty($template->layout_data)) {
-            $template->layout_data = PrintTemplate::getDefaultLayoutData();
-            $template->save();
-        }
-
-        $allTemplates = PrintTemplate::when($companyId, function ($query) use ($companyId) {
-            return $query->where('company_id', $companyId);
-        })
-            ->select('id', 'name', 'template_type', 'is_default')
-            ->get();
-
-        // Sample real invoices for preview selector
-        $sampleInvoices = Invoice::when($companyId, function ($query) use ($companyId) {
-            return $query->where('company_id', $companyId);
-        })
-            ->select('id', 'invoice_number', 'invoice_date', 'total')
-            ->latest()
-            ->take(10)
-            ->get();
-
-        // Get full first invoice or provide fallback mock
-        $activeInvoice = null;
-        if ($sampleInvoices->isNotEmpty()) {
-            $activeInvoice = Invoice::with(['customer', 'branch', 'items'])->find($sampleInvoices->first()->id);
-        }
-
-        if (! $activeInvoice) {
-            $activeInvoice = [
-                'invoice_number' => 'INV-26-1-000004',
-                'reference_number' => 'REF-98421',
-                'invoice_date' => now()->format('Y-m-d'),
-                'supply_date' => now()->format('Y-m-d'),
-                'payment_status' => 'paid',
-                'payment_method' => 'bank_transfer',
-                'subtotal' => 11927.70,
-                'tax_rate' => TaxProfile::rate(),
-                'tax_amount' => 1789.16,
-                'total' => 13716.86,
-                'paid_amount' => 13716.86,
-                'remaining_amount' => 0.00,
-                'zatca_qr' => 'ARtPbnN5cyBFeGFtcGxlIFFyIENvZGUA',
-                'notes' => 'مستخلص جاري رقم 2 - مشروع فلل الياسمين',
-                'customer' => [
-                    'name' => 'شركة مدن الراقية المحدودة',
-                    'tax_number' => '311576763100003',
-                    'phone' => '0501234567',
-                    'address' => 'حي الكوكية - مبنى 4002 - جدة',
-                ],
-                'items' => [
-                    [
-                        'id' => 1,
-                        'item_name' => 'عمارة رقم 1151 مستخلص جاري رقم 2',
-                        'quantity' => 1,
-                        'unit_price' => 11927.70,
-                        'tax_amount' => 1789.16,
-                        'subtotal' => 11927.70,
-                        'total' => 13716.86,
-                    ],
-                ],
-            ];
-        }
-
-        return Inertia::render('Templates/Designer', [
-            'template' => $template,
-            'templates' => $allTemplates,
-            'company' => $company,
-            'sampleInvoices' => $sampleInvoices,
-            'defaultInvoice' => $activeInvoice,
-        ]);
+        return app(FreeformTemplateController::class)->designer($template);
     }
 
     /**
@@ -156,7 +107,11 @@ class TemplateController extends Controller
      */
     public function create(): Response
     {
-        return Inertia::render('Templates/Create');
+        return Inertia::render('Templates/Create', [
+            'documentKinds' => $this->documentKinds(),
+            // Reports are designed the way documents are: each report of the catalog is a kind to choose.
+            'reports' => collect(ReportTemplates::TITLES)->filter(fn ($title, $key) => $this->reportModuleOn($key))->map(fn ($title, $key) => ['key' => $key, 'title' => $title])->values(),
+        ]);
     }
 
     public function store(Request $request)
@@ -166,49 +121,34 @@ class TemplateController extends Controller
 
         $validated = $request->validate([
             'name' => 'required|string|max:100',
-            'mode' => 'nullable|in:quick,freeform',
-            'template_type' => 'required|string|max:50',
-            'primary_color' => ['nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'template_type' => 'required|string|max:60',
         ]);
 
-        // Free-form: elements placed anywhere, starting from the kind's layout.
-        if (($validated['mode'] ?? 'quick') === 'freeform') {
-            $request->validate(['template_type' => 'in:'.implode(',', array_keys(TemplateData::KINDS))], ['template_type.in' => 'اختر نوع المستند.']);
-            $template = PrintTemplate::create([
-                'company_id' => $companyId,
-                'name' => $validated['name'],
-                'template_type' => $validated['template_type'],
-                'primary_color' => '#000000',
-                'layout_data' => ['mode' => 'freeform', 'freeform' => FreeformLayout::sanitize(FreeformPresets::for($validated['template_type']), $companyId)],
-                'is_default' => ! PrintTemplate::where('company_id', $companyId)->whereIn('template_type', FreeformTemplates::group($validated['template_type']))->where('is_default', true)->exists()
-                    && $validated['template_type'] !== 'invoice',
-            ]);
+        // A report: its design (one per report) is opened; the name typed here names a new one.
+        if (ReportTemplates::isReportType($validated['template_type'])) {
+            $key = substr($validated['template_type'], strlen(ReportTemplates::PREFIX));
+            abort_unless($this->reportModuleOn($key), 404);
+            if (! app(ReportTemplates::class)->forReport($key)) {
+                session()->flash('report_template_name', $validated['name']);
+            }
 
-            return redirect()->route('templates.designer', $template->id)->with('success', 'تم إنشاء القالب. اسحب العناصر لأي مكان، وأضف ما تريد من القائمة.');
+            return redirect()->route('templates.reports.open', ['key' => $key]);
         }
+        // A report that does not exist is not a document kind either.
+        abort_if(str_starts_with($validated['template_type'], ReportTemplates::PREFIX), 404);
 
-        $defaultLayout = PrintTemplate::getDefaultLayoutData();
-        if (! empty($validated['primary_color'])) {
-            $defaultLayout['design']['primary_color'] = $validated['primary_color'];
-        }
-
+        // Elements placed anywhere, starting from the kind's layout.
+        $request->validate(['template_type' => 'in:'.implode(',', array_keys(TemplateData::KINDS))], ['template_type.in' => 'اختر نوع المستند.']);
         $template = PrintTemplate::create([
             'company_id' => $companyId,
             'name' => $validated['name'],
             'template_type' => $validated['template_type'],
-            'primary_color' => $validated['primary_color'] ?? '#1e293b',
-            'show_logo' => true,
-            'show_qr' => true,
-            'show_stamp' => true,
-            'show_bank_details' => true,
-            'terms_and_conditions' => 'تعتبر هذه الفاتورة ضريبية رسمية وتخضع لأنظمة هيئة الزكاة والضريبة والجمارك.',
-            'footer_text' => 'شكراً لتعاملكم معنا',
-            'layout_data' => $defaultLayout,
-            'is_default' => false,
+            'primary_color' => '#000000',
+            'layout_data' => ['mode' => 'freeform', 'freeform' => FreeformLayout::sanitize(FreeformPresets::for($validated['template_type']), $companyId)],
+            'is_default' => ! PrintTemplate::where('company_id', $companyId)->where('template_type', $validated['template_type'])->where('is_default', true)->get()->contains(fn ($t) => FreeformTemplates::isFreeform($t)),
         ]);
 
-        return redirect()->route('templates.designer', $template->id)
-            ->with('success', 'تم إنشاء القالب الجديد بنجاح');
+        return redirect()->route('templates.designer', $template->id)->with('success', 'تم إنشاء القالب. اسحب العناصر لأي مكان، وأضف ما تريد من القائمة.');
     }
 
     /**
@@ -218,25 +158,16 @@ class TemplateController extends Controller
     {
         $validated = $request->validate([
             'name' => 'sometimes|string|max:100',
-            'primary_color' => ['nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'show_logo' => 'nullable|boolean',
-            'show_qr' => 'nullable|boolean',
-            'show_stamp' => 'nullable|boolean',
-            'show_bank_details' => 'nullable|boolean',
-            'terms_and_conditions' => 'nullable|string',
-            'footer_text' => 'nullable|string',
-            'layout_data' => 'nullable|array',
             'is_default' => 'nullable|boolean',
         ]);
+        abort_unless(FreeformTemplates::isFreeform($template), 404);
 
-        if (FreeformTemplates::isFreeform($template)) {
-            unset($validated['layout_data']);
-            if ($request->has('freeform')) {
-                $validated['layout_data'] = ['mode' => 'freeform', 'freeform' => FreeformLayout::sanitize((array) $request->input('freeform'), $template->company_id)];
+        if ($request->has('freeform')) {
+            $columns = null;
+            if (ReportTemplates::isReportType($template->template_type)) {
+                $columns = ReportFreeform::columns(app(ReportTemplates::class)->columnsOf(ReportTemplates::keyOf($template), $template));
             }
-        } elseif (isset($validated['layout_data']) && is_array($validated['layout_data'])) {
-            $currentLayout = $template->layout_data ?: PrintTemplate::getDefaultLayoutData();
-            $validated['layout_data'] = array_replace_recursive($currentLayout, $validated['layout_data']);
+            $validated['layout_data'] = ['mode' => 'freeform', 'freeform' => FreeformLayout::sanitize((array) $request->input('freeform'), $template->company_id, $columns)];
         }
 
         $template->update($validated);
@@ -292,15 +223,5 @@ class TemplateController extends Controller
 
         return redirect()->route('templates.index')
             ->with('success', 'تم حذف القالب بنجاح');
-    }
-
-    /**
-     * Fetch real invoice data for live preview.
-     */
-    public function getInvoicePreview(Invoice $invoice)
-    {
-        $invoice->load(['customer', 'branch', 'items']);
-
-        return response()->json($invoice);
     }
 }

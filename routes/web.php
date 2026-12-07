@@ -9,6 +9,8 @@ use App\Http\Controllers\Accounting\TrialBalanceController;
 use App\Http\Controllers\ActiveContextController;
 use App\Http\Controllers\ApprovalRuleController;
 use App\Http\Controllers\AssemblyController;
+use App\Http\Controllers\AssistantHookController;
+use App\Http\Controllers\AssistantSettingsController;
 use App\Http\Controllers\AttachmentController;
 use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\Auth\GoogleAuthController;
@@ -135,6 +137,13 @@ Route::get('/health', HealthController::class)->middleware('throttle:60,1')->nam
 
 // Payment provider callback: authenticated by its secret token and a read-back of the payment.
 Route::post('/webhooks/moyasar', [PaymentController::class, 'webhook'])->middleware('throttle:payment-webhook')->name('webhooks.moyasar');
+
+// AI assistant: Telegram and WhatsApp deliver incoming messages here (each proves itself with its secret / signature).
+Route::middleware('throttle:240,1')->prefix('assistant/hooks')->name('assistant.hooks.')->group(function () {
+    Route::post('/telegram/{key}', [AssistantHookController::class, 'telegram'])->name('telegram');
+    Route::get('/whatsapp/{key}', [AssistantHookController::class, 'whatsappVerify'])->name('whatsapp.verify');
+    Route::post('/whatsapp/{key}', [AssistantHookController::class, 'whatsapp'])->name('whatsapp');
+});
 
 Route::get('/', function () {
     if (auth()->check()) {
@@ -445,6 +454,7 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
             ->name('order.sync')
             ->middleware('throttle:pos-sync');
         Route::get('/history', [PosController::class, 'history'])->name('history');
+        Route::get('/orders/{order}/receipt', [PosController::class, 'receipt'])->whereNumber('order')->name('order.receipt');
         Route::get('/open-sessions', [PosController::class, 'managedSessions'])->name('open-sessions.index');
         Route::post('/open-sessions/{session}/close', [PosController::class, 'closeManagedSession'])->whereNumber('session')->name('open-sessions.close');
         Route::get('/products/search', [PosController::class, 'productSearch'])->name('products.search');
@@ -529,6 +539,12 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
         Route::put('/suppliers/{supplier}', [SupplierController::class, 'update'])->name('suppliers.update');
         Route::delete('/suppliers/{supplier}', [SupplierController::class, 'destroy'])->name('suppliers.destroy');
         Route::get('/suppliers/{supplier}/statement', [SupplierController::class, 'statement'])->name('suppliers.statement');
+        Route::get('/supplier-groups', [P\SupplierGroupController::class, 'index'])->name('supplier-groups.index');
+        Route::get('/supplier-groups/create', [P\SupplierGroupController::class, 'create'])->name('supplier-groups.create');
+        Route::post('/supplier-groups', [P\SupplierGroupController::class, 'store'])->name('supplier-groups.store');
+        Route::get('/supplier-groups/{group}/edit', [P\SupplierGroupController::class, 'edit'])->name('supplier-groups.edit');
+        Route::put('/supplier-groups/{group}', [P\SupplierGroupController::class, 'update'])->name('supplier-groups.update');
+        Route::delete('/supplier-groups/{group}', [P\SupplierGroupController::class, 'destroy'])->name('supplier-groups.destroy');
 
         // Purchase Invoices
         Route::get('/invoices', [PurchaseInvoiceController::class, 'index'])->name('invoices.index');
@@ -593,33 +609,65 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
         Route::get('/', [PR\ProjectController::class, 'index'])->name('index');
         Route::get('/create', [PR\ProjectController::class, 'create'])->name('create');
         Route::post('/', [PR\ProjectController::class, 'store'])->name('store');
+        Route::post('/wip/post-all', [PR\ProjectController::class, 'postWipAll'])->name('wip.post-all');
+        Route::get('/reports', [PR\ProjectReportController::class, 'index'])->name('reports.index');
         Route::get('/guarantees', [PR\GuaranteeController::class, 'index'])->name('guarantees.index');
         Route::post('/guarantees', [PR\GuaranteeController::class, 'store'])->name('guarantees.store');
         Route::put('/guarantees/{guarantee}', [PR\GuaranteeController::class, 'update'])->name('guarantees.update');
+        Route::post('/guarantees/{guarantee}/extend', [PR\GuaranteeController::class, 'extend'])->name('guarantees.extend');
+        Route::post('/guarantees/{guarantee}/release', [PR\GuaranteeController::class, 'release'])->name('guarantees.release');
+        Route::post('/guarantees/{guarantee}/liquidate', [PR\GuaranteeController::class, 'liquidate'])->name('guarantees.liquidate');
+        Route::put('/subcontracts/{subcontract}', [PR\ProjectCostController::class, 'updateSubcontract'])->name('subcontracts.update');
+        Route::post('/subcontracts/{subcontract}/addenda', [PR\ProjectCostController::class, 'subcontractAddendum'])->name('subcontracts.addenda.store');
+        Route::post('/subcontracts/{subcontract}/terminate', [PR\ProjectCostController::class, 'terminateSubcontract'])->name('subcontracts.terminate');
         Route::post('/subcontracts/{subcontract}/advance', [PR\ProjectCostController::class, 'subcontractAdvance'])->name('subcontracts.advance');
         Route::post('/subcontracts/{subcontract}/certify', [PR\ProjectCostController::class, 'certify'])->name('subcontracts.certify');
         Route::post('/subcontracts/{subcontract}/release-retention', [PR\ProjectCostController::class, 'releaseSubcontractRetention'])->name('subcontracts.release-retention');
+        Route::post('/advances/{advance}/cancel', [PR\ProjectCancellationController::class, 'advance'])->name('advances.cancel');
+        Route::post('/certificates/{certificate}/approve', [PR\ProjectCostController::class, 'approveCertificate'])->name('certificates.approve');
+        Route::delete('/certificates/{certificate}', [PR\ProjectCostController::class, 'destroyCertificate'])->name('certificates.destroy');
+        Route::post('/certificates/{certificate}/cancel', [PR\ProjectCancellationController::class, 'certificate'])->name('certificates.cancel');
+        Route::post('/costs/{cost}/cancel', [PR\ProjectCancellationController::class, 'cost'])->name('costs.cancel');
+        Route::post('/finance-events/{event}/cancel', [PR\ProjectCancellationController::class, 'event'])->name('finance-events.cancel');
         Route::get('/allocations', [PR\AllocationController::class, 'index'])->name('allocations.index');
         Route::get('/allocations/create', [PR\AllocationController::class, 'create'])->name('allocations.create');
         Route::post('/allocations', [PR\AllocationController::class, 'store'])->name('allocations.store');
         Route::get('/allocations/{run}', [PR\AllocationController::class, 'show'])->name('allocations.show');
         Route::delete('/allocations/{run}', [PR\AllocationController::class, 'destroy'])->name('allocations.destroy');
         Route::get('/{project}', [PR\ProjectController::class, 'show'])->name('show');
+        Route::get('/{project}/edit', [PR\ProjectController::class, 'edit'])->name('edit');
         Route::put('/{project}', [PR\ProjectController::class, 'update'])->name('update');
         Route::put('/{project}/boq', [PR\ProjectController::class, 'updateBoq'])->name('boq.update');
         Route::put('/{project}/progress', [PR\ProjectController::class, 'updateProgress'])->name('progress.update');
+        Route::put('/{project}/schedule', [PR\ProjectController::class, 'updateSchedule'])->name('schedule.update');
         Route::post('/{project}/wip', [PR\ProjectController::class, 'postWip'])->name('wip.post');
         Route::post('/{project}/advance', [PR\ProjectController::class, 'advance'])->name('advance');
         Route::post('/{project}/retention/release', [PR\ProjectController::class, 'releaseRetention'])->name('retention.release');
+        Route::delete('/{project}', [PR\ProjectController::class, 'destroy'])->name('destroy');
         Route::post('/{project}/variations', [PR\ProjectController::class, 'storeVariation'])->name('variations.store');
+        Route::post('/{project}/claims', [PR\ProjectClaimController::class, 'store'])->name('claims.store');
+        Route::post('/{project}/claims/{claim}/decide', [PR\ProjectClaimController::class, 'decide'])->name('claims.decide');
+        Route::post('/{project}/claims/{claim}/convert', [PR\ProjectClaimController::class, 'convert'])->name('claims.convert');
         Route::post('/{project}/variations/{variation}/approve', [PR\ProjectController::class, 'approveVariation'])->name('variations.approve');
         Route::post('/{project}/variations/{variation}/reject', [PR\ProjectController::class, 'rejectVariation'])->name('variations.reject');
         Route::post('/{project}/daily-reports', [PR\ProjectController::class, 'storeDailyReport'])->name('daily-reports.store');
         Route::post('/{project}/billings', [PR\ProjectBillingController::class, 'store'])->name('billings.store');
         Route::get('/{project}/billings/{billing}', [PR\ProjectBillingController::class, 'show'])->name('billings.show');
         Route::post('/{project}/billings/{billing}/approve', [PR\ProjectBillingController::class, 'approve'])->name('billings.approve');
+        Route::post('/{project}/billings/{billing}/cancel', [PR\ProjectCancellationController::class, 'billing'])->name('billings.cancel');
         Route::delete('/{project}/billings/{billing}', [PR\ProjectBillingController::class, 'destroy'])->name('billings.destroy');
+        Route::post('/{project}/timesheets', [PR\ProjectTimesheetController::class, 'store'])->name('timesheets.store');
+        Route::delete('/{project}/timesheets/{timesheet}', [PR\ProjectTimesheetController::class, 'destroy'])->name('timesheets.destroy');
+        Route::post('/{project}/budgets', [PR\ProjectBudgetController::class, 'store'])->name('budgets.store');
+        Route::put('/{project}/budgets/{budget}', [PR\ProjectBudgetController::class, 'update'])->name('budgets.update');
+        Route::post('/{project}/budgets/{budget}/approve', [PR\ProjectBudgetController::class, 'approve'])->name('budgets.approve');
+        Route::delete('/{project}/budgets/{budget}', [PR\ProjectBudgetController::class, 'destroy'])->name('budgets.destroy');
         Route::post('/{project}/materials', [PR\ProjectCostController::class, 'materials'])->name('materials');
+        Route::post('/{project}/material-requests', [PR\ProjectMaterialRequestController::class, 'store'])->name('material-requests.store');
+        Route::post('/{project}/material-requests/{materialRequest}/decide', [PR\ProjectMaterialRequestController::class, 'decide'])->name('material-requests.decide');
+        Route::post('/{project}/material-requests/{materialRequest}/issue', [PR\ProjectMaterialRequestController::class, 'issue'])->name('material-requests.issue');
+        Route::post('/{project}/material-requests/{materialRequest}/purchase', [PR\ProjectMaterialRequestController::class, 'purchase'])->name('material-requests.purchase');
+        Route::post('/{project}/material-requests/{materialRequest}/close', [PR\ProjectMaterialRequestController::class, 'close'])->name('material-requests.close');
         Route::post('/{project}/costs', [PR\ProjectCostController::class, 'store'])->name('costs.store');
         Route::post('/{project}/subcontracts', [PR\ProjectCostController::class, 'storeSubcontract'])->name('subcontracts.store');
     });
@@ -664,6 +712,18 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
         Route::post('/maintenance/{order}/issue', [EQ\MaintenanceOrderController::class, 'issue'])->name('maintenance.issue');
         Route::post('/maintenance/{order}/complete', [EQ\MaintenanceOrderController::class, 'complete'])->name('maintenance.complete');
         Route::delete('/maintenance/{order}', [EQ\MaintenanceOrderController::class, 'destroy'])->name('maintenance.destroy');
+        // Daily maintenance: the company's item list, one record per equipment per day, and its report
+        Route::get('/daily-maintenance', [EQ\DailyMaintenanceController::class, 'index'])->name('daily-maintenance.index');
+        Route::get('/daily-maintenance/create', [EQ\DailyMaintenanceController::class, 'create'])->name('daily-maintenance.create');
+        Route::post('/daily-maintenance', [EQ\DailyMaintenanceController::class, 'store'])->name('daily-maintenance.store');
+        Route::get('/daily-maintenance/report', [EQ\DailyMaintenanceController::class, 'report'])->name('daily-maintenance.report');
+        Route::get('/daily-maintenance/items', [EQ\DailyMaintenanceController::class, 'items'])->name('daily-maintenance.items.index');
+        Route::post('/daily-maintenance/items', [EQ\DailyMaintenanceController::class, 'storeItem'])->name('daily-maintenance.items.store');
+        Route::put('/daily-maintenance/items/{item}', [EQ\DailyMaintenanceController::class, 'updateItem'])->name('daily-maintenance.items.update');
+        Route::delete('/daily-maintenance/items/{item}', [EQ\DailyMaintenanceController::class, 'destroyItem'])->name('daily-maintenance.items.destroy');
+        Route::get('/daily-maintenance/{record}/edit', [EQ\DailyMaintenanceController::class, 'edit'])->name('daily-maintenance.edit');
+        Route::put('/daily-maintenance/{record}', [EQ\DailyMaintenanceController::class, 'update'])->name('daily-maintenance.update');
+        Route::delete('/daily-maintenance/{record}', [EQ\DailyMaintenanceController::class, 'destroy'])->name('daily-maintenance.destroy');
         Route::get('/reports', [EQ\EquipmentReportController::class, 'index'])->name('reports.index');
         Route::get('/reports/export', [EQ\EquipmentReportController::class, 'export'])->name('reports.export');
         Route::put('/schedules/{schedule}', [EQ\EquipmentController::class, 'updateSchedule'])->name('schedules.update');
@@ -761,11 +821,13 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
         Route::get('/fiscal-years/{year}/close', [A\FiscalYearController::class, 'closeForm'])->name('fiscal-years.close-form');
         Route::post('/fiscal-years/{year}/close', [A\FiscalYearController::class, 'close'])->name('fiscal-years.close');
         Route::post('/fiscal-years/{year}/reopen', [A\FiscalYearController::class, 'reopen'])->name('fiscal-years.reopen');
+        Route::get('/fiscal-years/{year}/closing-report', [A\FiscalYearController::class, 'closingReport'])->name('fiscal-years.closing-report');
 
         // Account mapping
         Route::get('/mappings', [A\AccountMappingController::class, 'index'])->name('mappings.index');
         Route::put('/mappings', [A\AccountMappingController::class, 'update'])->name('mappings.update');
         Route::put('/mappings/dimensions', [A\AccountMappingController::class, 'dimensions'])->name('mappings.dimensions');
+        Route::put('/mappings/chart-policy', [A\AccountMappingController::class, 'chartPolicy'])->name('mappings.chart-policy');
 
         // Fixed assets
         Route::get('/period-end', [A\PeriodEndController::class, 'index'])->name('period-end.index');
@@ -815,7 +877,7 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
         // Control reports (exceptions, sub-ledger reconciliation, party balances, cash movement, dormant accounts)
         Route::get('/controls', [A\ControlReportsController::class, 'index'])->name('controls.index');
         Route::post('/controls/forecast-snapshot', [A\ControlReportsController::class, 'forecastSnapshot'])->name('controls.forecast-snapshot');
-        Route::get('/controls/{report}', [A\ControlReportsController::class, 'show'])->name('controls.show')->where('report', 'controls-exceptions|party-reconciliation|customer-balances|supplier-balances|cash-movement|dormant-accounts|unusual-expenses|budget-dimensions|forecast-vs-actual|closing-checklist|approval-flow');
+        Route::get('/controls/{report}', [A\ControlReportsController::class, 'show'])->name('controls.show')->where('report', 'controls-exceptions|party-reconciliation|customer-balances|supplier-balances|cash-movement|dormant-accounts|unusual-expenses|budget-dimensions|forecast-vs-actual|closing-checklist|year-reconciliation|inventory-reconciliation|chart-conflicts|approval-flow');
 
         // Trial Balance
         Route::get('/trial-balance', [TrialBalanceController::class, 'index'])->name('trial-balance.index');
@@ -886,16 +948,27 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
 
         Route::get('/organization', [HrOperationsController::class, 'organization'])->name('organization');
         Route::post('/organization/departments', [HrOperationsController::class, 'storeDepartment'])->name('departments.store');
+        Route::put('/organization/departments/{department}', [HrOperationsController::class, 'updateDepartment'])->name('departments.update');
+        Route::delete('/organization/departments/{department}', [HrOperationsController::class, 'destroyDepartment'])->name('departments.destroy');
         Route::post('/organization/positions', [HrOperationsController::class, 'storePosition'])->name('positions.store');
+        Route::put('/organization/positions/{position}', [HrOperationsController::class, 'updatePosition'])->name('positions.update');
+        Route::delete('/organization/positions/{position}', [HrOperationsController::class, 'destroyPosition'])->name('positions.destroy');
         Route::post('/organization/shifts', [HrOperationsController::class, 'storeShift'])->name('shifts.store');
+        Route::put('/organization/shifts/{shift}', [HrOperationsController::class, 'updateShift'])->name('shifts.update');
+        Route::delete('/organization/shifts/{shift}', [HrOperationsController::class, 'destroyShift'])->name('shifts.destroy');
+        Route::post('/organization/shift-assignments', [HrOperationsController::class, 'storeShiftAssignment'])->name('shift-assignments.store');
+        Route::delete('/organization/shift-assignments/{assignment}', [HrOperationsController::class, 'destroyShiftAssignment'])->name('shift-assignments.destroy');
 
         Route::get('/attendance', [HrOperationsController::class, 'attendance'])->name('attendance.index');
         Route::post('/attendance', [HrOperationsController::class, 'storeAttendance'])->name('attendance.store');
         Route::post('/attendance/import', [HrOperationsController::class, 'importAttendance'])->name('attendance.import');
+        Route::get('/attendance/overtime', [HrOperationsController::class, 'overtime'])->name('overtime.index');
+        Route::post('/attendance/overtime', [HrOperationsController::class, 'decideOvertime'])->name('overtime.decide');
 
         Route::get('/leaves', [HrOperationsController::class, 'leaves'])->name('leaves.index');
         Route::post('/leaves', [HrOperationsController::class, 'storeLeave'])->name('leaves.store');
         Route::post('/leaves/{leave}/decide', [HrOperationsController::class, 'decideLeave'])->name('leaves.decide');
+        Route::post('/leaves/{leave}/end', [HrOperationsController::class, 'endLeave'])->name('leaves.end');
 
         Route::get('/admin-requests', [AdminRequestController::class, 'index'])->name('admin-requests.index');
         Route::get('/admin-requests/inbox', [AdminRequestController::class, 'inbox'])->name('admin-requests.inbox');
@@ -916,12 +989,17 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
         Route::get('/loans', [HrOperationsController::class, 'loans'])->name('loans.index');
         Route::post('/loans', [HrOperationsController::class, 'storeLoan'])->name('loans.store');
         Route::post('/loans/{loan}/decide', [HrOperationsController::class, 'decideLoan'])->name('loans.decide');
+        Route::post('/loans/{loan}/repay', [HrOperationsController::class, 'repayLoan'])->name('loans.repay');
+        Route::post('/loans/{loan}/reschedule', [HrOperationsController::class, 'rescheduleLoan'])->name('loans.reschedule');
+        Route::post('/loans/{loan}/cancel', [HrOperationsController::class, 'cancelLoan'])->name('loans.cancel');
 
         Route::get('/settlements', [HrOperationsController::class, 'settlements'])->name('settlements.index');
         Route::post('/settlements', [HrOperationsController::class, 'storeSettlement'])->name('settlements.store');
         Route::post('/settlements/{settlement}/approve', [HrOperationsController::class, 'approveSettlement'])->name('settlements.approve');
         Route::delete('/settlements/{settlement}', [HrOperationsController::class, 'cancelSettlement'])->name('settlements.cancel');
+        Route::post('/settlements/{settlement}/unapprove', [HrOperationsController::class, 'unapproveSettlement'])->name('settlements.unapprove');
         Route::post('/settlements/{settlement}/pay', [HrOperationsController::class, 'paySettlement'])->name('settlements.pay');
+        Route::post('/settlements/{settlement}/unpay', [HrOperationsController::class, 'unpaySettlement'])->name('settlements.unpay');
         Route::post('/settlements/provision', [HrOperationsController::class, 'accrueProvision'])->name('settlements.provision');
 
         Route::get('/payroll', [PayrollController::class, 'index'])->name('payroll.index');
@@ -931,11 +1009,18 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
         Route::post('/payroll/{payroll}/approve', [PayrollController::class, 'approve'])->name('payroll.approve');
         Route::post('/payroll/{payroll}/unapprove', [PayrollController::class, 'unapprove'])->name('payroll.unapprove');
         Route::post('/payroll/{payroll}/pay', [PayrollController::class, 'pay'])->name('payroll.pay');
+        Route::post('/payroll/{payroll}/unpay', [PayrollController::class, 'unpay'])->name('payroll.unpay');
+        Route::delete('/payroll/{payroll}', [PayrollController::class, 'destroy'])->name('payroll.destroy');
         Route::post('/payroll/{payroll}/adjustments', [PayrollController::class, 'storeAdjustment'])->name('payroll.adjustments.store');
         Route::delete('/payroll/{payroll}/adjustments/{adjustment}', [PayrollController::class, 'destroyAdjustment'])->name('payroll.adjustments.destroy');
         Route::get('/payroll/{payroll}/wps', [PayrollController::class, 'wps'])->name('payroll.wps');
         Route::get('/reports/gosi', [HrReportController::class, 'gosi'])->name('reports.gosi');
         Route::get('/reports/saudization', [HrReportController::class, 'saudization'])->name('reports.saudization');
+        Route::get('/reports/documents', [HrReportController::class, 'documents'])->name('reports.documents');
+        Route::get('/reports/payroll-summary', [HrReportController::class, 'payrollSummary'])->name('reports.payroll-summary');
+        Route::get('/reports/leave-balances', [HrReportController::class, 'leaveBalances'])->name('reports.leave-balances');
+        Route::get('/reports/loans', [HrReportController::class, 'loans'])->name('reports.loans');
+        Route::get('/reports/attendance', [HrReportController::class, 'attendance'])->name('reports.attendance');
         Route::get('/payroll/{payroll}/payslips/{item}', [PayrollController::class, 'payslip'])->name('payroll.payslip');
 
         Route::get('/me', [SelfServiceController::class, 'index'])->name('me');
@@ -944,6 +1029,8 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
         Route::post('/me/leaves/{leave}/cancel', [SelfServiceController::class, 'cancelLeave'])->name('me.leaves.cancel');
         Route::post('/me/loans/{loan}/cancel', [SelfServiceController::class, 'cancelLoan'])->name('me.loans.cancel');
         Route::get('/me/payslips/{item}', [SelfServiceController::class, 'payslip'])->name('me.payslip');
+        Route::post('/me/punch', [SelfServiceController::class, 'punch'])->name('me.punch');
+        Route::post('/me/team-leaves/{leave}', [SelfServiceController::class, 'decideTeamLeave'])->name('me.team-leaves.decide');
     });
 
     // 13. Branches, Templates, Settings
@@ -958,16 +1045,12 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
     Route::post('/templates', [TemplateController::class, 'store'])->name('templates.store');
     // The print design of each report (the reports of the export catalog)
     Route::get('/templates/reports/{key}', [ReportTemplateController::class, 'open'])->name('templates.reports.open');
-    Route::get('/templates/reports/design/{template}', [ReportTemplateController::class, 'designer'])->name('templates.reports.designer');
-    Route::put('/templates/reports/design/{template}', [ReportTemplateController::class, 'update'])->name('templates.reports.update');
-    Route::get('/templates/reports/design/{template}/pdf', [ReportTemplateController::class, 'pdf'])->name('templates.reports.pdf');
     Route::delete('/templates/reports/design/{template}', [ReportTemplateController::class, 'reset'])->name('templates.reports.reset');
     Route::get('/templates/{template}/designer', [TemplateController::class, 'designer'])->name('templates.designer');
     Route::put('/templates/{template}', [TemplateController::class, 'update'])->name('templates.update');
     Route::post('/templates/{template}/duplicate', [TemplateController::class, 'duplicate'])->name('templates.duplicate');
     Route::post('/templates/{template}/default', [TemplateController::class, 'setDefault'])->name('templates.default');
     Route::delete('/templates/{template}', [TemplateController::class, 'destroy'])->name('templates.destroy');
-    Route::get('/templates/preview-invoice/{invoice}', [TemplateController::class, 'getInvoicePreview'])->name('templates.preview-invoice');
     Route::post('/templates/images', [FreeformTemplateController::class, 'upload'])->name('templates.images');
     Route::get('/templates/fonts/{font}', [FreeformTemplateController::class, 'font'])->name('templates.fonts');
     Route::get('/templates/images/{file}', [FreeformTemplateController::class, 'image'])->name('templates.image');
@@ -980,6 +1063,16 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
     Route::get('/settings/messaging', [MessagingSettingsController::class, 'edit'])->name('settings.messaging');
     Route::put('/settings/messaging', [MessagingSettingsController::class, 'update'])->name('settings.messaging.update');
     Route::post('/settings/messaging/test', [MessagingSettingsController::class, 'test'])->name('settings.messaging.test');
+    Route::get('/settings/assistant', [AssistantSettingsController::class, 'index'])->name('settings.assistant');
+    Route::put('/settings/assistant', [AssistantSettingsController::class, 'update'])->name('settings.assistant.update');
+    Route::post('/settings/assistant/test', [AssistantSettingsController::class, 'test'])->name('settings.assistant.test');
+    Route::post('/settings/assistant/telegram', [AssistantSettingsController::class, 'telegram'])->name('settings.assistant.telegram');
+    Route::post('/settings/assistant/senders', [AssistantSettingsController::class, 'storeSender'])->name('settings.assistant.senders.store');
+    Route::put('/settings/assistant/senders/{sender}', [AssistantSettingsController::class, 'updateSender'])->name('settings.assistant.senders.update');
+    Route::delete('/settings/assistant/senders/{sender}', [AssistantSettingsController::class, 'destroySender'])->name('settings.assistant.senders.destroy');
+    Route::post('/settings/assistant/messages/{message}/retry', [AssistantSettingsController::class, 'retry'])->name('settings.assistant.messages.retry');
+    Route::post('/settings/assistant/messages/{message}/close', [AssistantSettingsController::class, 'close'])->name('settings.assistant.messages.close');
+    Route::get('/settings/assistant/messages/{message}/file', [AssistantSettingsController::class, 'file'])->name('settings.assistant.messages.file');
     Route::get('/settings/modules', [ModuleSettingsController::class, 'index'])->name('settings.modules');
     Route::put('/settings/modules', [ModuleSettingsController::class, 'update'])->name('settings.modules.update');
     Route::get('/settings/numbering', [NumberingController::class, 'index'])->name('settings.numbering');
@@ -1251,6 +1344,7 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
         Route::get('/boms', [Mfg\BomController::class, 'index'])->name('boms.index');
         Route::get('/boms/create', [Mfg\BomController::class, 'create'])->name('boms.create');
         Route::post('/boms', [Mfg\BomController::class, 'store'])->name('boms.store');
+        Route::post('/boms/standard-costs', [Mfg\BomController::class, 'standardCosts'])->name('boms.standard-costs');
         Route::get('/boms/{bom}/edit', [Mfg\BomController::class, 'edit'])->name('boms.edit');
         Route::put('/boms/{bom}', [Mfg\BomController::class, 'update'])->name('boms.update');
         Route::delete('/boms/{bom}', [Mfg\BomController::class, 'destroy'])->name('boms.destroy');
@@ -1296,10 +1390,14 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
 
         Route::get('/mrp', [Mfg\MrpController::class, 'index'])->name('mrp.index');
         Route::post('/mrp/run', [Mfg\MrpController::class, 'run'])->name('mrp.run');
+        Route::get('/mrp/runs/{run}/status', [Mfg\MrpController::class, 'status'])->name('mrp.status');
+        Route::get('/mrp/runs/{run}/projection', [Mfg\MrpController::class, 'projection'])->name('mrp.projection');
         Route::post('/mrp/convert-purchase', [Mfg\MrpController::class, 'convertPurchase'])->name('mrp.convert-purchase');
         Route::post('/mrp/{suggestion}/convert-production', [Mfg\MrpController::class, 'convertProduction'])->name('mrp.convert-production');
         Route::post('/mrp/{suggestion}/dismiss', [Mfg\MrpController::class, 'dismiss'])->name('mrp.dismiss');
         Route::get('/capacity', [Mfg\MrpController::class, 'capacity'])->name('capacity.index');
+        Route::post('/capacity/schedule', [Mfg\MrpController::class, 'schedule'])->name('capacity.schedule');
+        Route::get('/trace', [Mfg\TraceController::class, 'index'])->name('trace.index');
 
         Route::get('/quality/plans', [Mfg\QcPlanController::class, 'index'])->name('plans.index');
         Route::get('/quality/plans/create', [Mfg\QcPlanController::class, 'create'])->name('plans.create');

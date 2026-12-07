@@ -174,6 +174,51 @@ class WindowsInstallerTest extends TestCase
         }
     }
 
+    public function test_a_failed_run_says_why_and_a_run_again_touches_only_diwans_own_programs(): void
+    {
+        $ps1 = $this->file('deploy/windows/install.ps1');
+
+        // A port conflict is named: on a first install another port is taken, on a run again the setup stops with the program's name.
+        $this->assertStringContainsString('$foreign = @(Get-ForeignPortOwners $config.port $Root)', $ps1);
+        $this->assertStringContainsString('is now used by another program: $(Format-PortOwners $foreign)', $ps1);
+        $this->assertStringContainsString('Diwan takes port $port instead.', $ps1);
+        // The PHP workers' ports are checked too, and kept in diwan.json.
+        $this->assertStringContainsString('if (-not $config.cgi_port)', $ps1);
+        $this->assertStringNotContainsString('9000 + $_', $ps1, 'The worker ports come from diwan.json.');
+
+        // Checks before anything is changed: the folder takes files, the Task Scheduler runs, PHP runs (downloaded again once if not).
+        $this->assertStringContainsString("Get-Service -Name 'Schedule'", $ps1);
+        $this->assertStringContainsString('does not let the installer write in $Root', $ps1);
+        $this->assertStringContainsString('$phpProblem = Test-PhpRuns $phpExe', $ps1);
+        $this->assertStringContainsString('Move-Item -LiteralPath $PhpDir -Destination $brokenPhp', $ps1);
+
+        // The answer test explains a failure instead of pointing at a log.
+        $this->assertStringContainsString('Fail (Get-WebDiagnosis $config.port $Root $lastStatus', $ps1);
+        $this->assertStringNotContainsString('Diwan did not answer on port $($config.port). See', $ps1);
+
+        // Every failure, expected or not, leaves logs\install-error.txt and an error code.
+        $fail = $this->functionBody($ps1, 'Fail');
+        $this->assertStringContainsString('Write-FailureReport $text', $fail);
+        $this->assertMatchesRegularExpression('/^trap \{.*?Write-FailureReport \$reason.*?exit 1\s*^\}/ms', $ps1);
+        $report = $this->functionBody($ps1, 'Write-FailureReport');
+        $this->assertStringNotContainsString('password', strtolower(preg_replace('/^#.*$/m', '', $report)), 'The failure report never holds a password.');
+
+        // Files with passwords are for administrators and Windows itself.
+        foreach (['Protect-SecretFile $ConfigFile', 'Protect-SecretFile $envFile', "Protect-SecretFile (Join-Path \$Root 'secrets.txt')", "Protect-SecretFile (Join-Path \$release '.env')"] as $call) {
+            $this->assertStringContainsString($call, $ps1);
+        }
+        $this->assertStringContainsString("/inheritance:r /grant:r '*S-1-5-32-544:(F)' '*S-1-5-18:(F)'", $this->functionBody($ps1, 'Protect-SecretFile'));
+        $this->assertStringContainsString("/inheritance:r /grant:r '*S-1-5-32-544:(F)' '*S-1-5-18:(F)'", $this->file('deploy/windows/local-update.ps1'));
+
+        // A run again, an update and a restart stop Diwan's own programs, never a caddy or PHP of another product.
+        foreach (['deploy/windows/install.ps1', 'deploy/windows/local-tools.ps1', 'deploy/windows/local-update.ps1'] as $script) {
+            $text = $this->file($script);
+            $this->assertSame(0, preg_match('/Get-Process\s+(caddy|php-cgi)/', $text), "{$script} stops processes by name alone");
+            $this->assertSame(0, preg_match('/Win32_Process -Filter "Name = \'php\.exe\'"/', $text), "{$script} stops every php.exe");
+        }
+        $this->assertStringContainsString('Test-UnderFolder $_.ExecutablePath $folder', $this->functionBody($ps1, 'Stop-DiwanProcesses'));
+    }
+
     private function file(string $path): string
     {
         return file_get_contents(base_path($path));

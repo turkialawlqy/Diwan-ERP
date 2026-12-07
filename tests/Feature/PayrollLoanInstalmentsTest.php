@@ -12,6 +12,7 @@ use App\Services\HR\PayrollService;
 use App\Services\TenantManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 /** The month's deduction reduces the loans it was calculated from, and undoing the payroll gives each loan back what it took. */
@@ -121,9 +122,16 @@ class PayrollLoanInstalmentsTest extends TestCase
         $payroll = $this->payrolls->generate(2026, 6);
         $loan->update(['monthly_installment' => 400]); // changed after the payroll was calculated
 
+        // A draft that no longer says what is true is not approved unseen: it is worked out again and shown.
+        try {
+            $this->payrolls->approve($payroll->fresh());
+            $this->fail('the instalment changed after the draft was calculated');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('payroll', $e->errors());
+        }
         $this->payrolls->approve($payroll->fresh());
 
-        $this->assertSame([1000.0], $this->repaid($loan), 'The ledger credited the whole deduction to the loan.');
+        $this->assertSame([400.0], $this->repaid($loan), 'The loan is repaid by what the approved payroll deducted.');
     }
 
     public function test_a_payroll_approved_before_repayments_were_recorded_still_undoes(): void

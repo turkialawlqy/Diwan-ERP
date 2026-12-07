@@ -1,4 +1,5 @@
 <script setup>
+import { vFloatMenu } from '@/directives/floatMenu';
 import { useI18n } from 'vue-i18n';
 import ImportButton from '@/Components/UI/ImportButton.vue';
 import DatePicker from '@/Components/UI/DatePicker.vue';
@@ -326,7 +327,7 @@ const formatDateArabic = (dateStr) => {
                                     <!-- Popover Menu -->
                                     <div 
                                         v-if="activeMenu === inv.id"
-                                        class="absolute start-0 sm:start-auto end-6 top-12 w-44 bg-white rounded-xl shadow-lg border border-slate-100 py-1.5 z-30 animate-in fade-in zoom-in-95 duration-100 text-xs font-medium text-slate-700"
+                                        v-float-menu class="fixed start-0 sm:start-auto end-6 top-12 w-44 bg-white rounded-xl shadow-lg border border-slate-100 py-1.5 z-30 animate-in fade-in zoom-in-95 duration-100 text-xs font-medium text-slate-700"
                                     >
                                         <Link 
                                             :href="route('sales.invoices.show', inv.id)"
@@ -335,13 +336,13 @@ const formatDateArabic = (dateStr) => {
                                             <EyeIcon class="w-4 h-4 text-slate-400" />
                                             <span>{{ $t('s_invoices.view_invoice') }}</span>
                                         </Link>
-                                        <Link 
-                                            :href="route('sales.invoices.print', inv.id)"
+                                        <a 
+                                            :href="route('sales.invoices.print', inv.id)" target="_blank" rel="noopener"
                                             class="flex items-center gap-2 px-4 py-2 hover:bg-slate-50 hover:text-indigo-600 transition-colors"
                                         >
                                             <PrinterIcon class="w-4 h-4 text-slate-400" />
                                             <span>{{ $t('s_invoices.print_invoice') }}</span>
-                                        </Link>
+                                        </a>
                                         <Link v-if="changeable(inv) && $can('sales.invoices.edit')" :href="route('sales.invoices.edit', inv.id)" class="flex items-center gap-2 px-4 py-2 hover:bg-slate-50 hover:text-indigo-600 transition-colors" data-edit-invoice>
                                             <PencilSquareIcon class="w-4 h-4 text-slate-400" />
                                             <span>{{ $t('s_invoices.edit_invoice') }}</span>

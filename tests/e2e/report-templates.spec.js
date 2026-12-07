@@ -5,6 +5,7 @@ import { watchErrors } from './helpers';
 test('design the print of a report, then go back to the standard one', async ({ page }) => {
     const errors = watchErrors(page);
     await page.goto('/templates');
+    await page.locator('[data-template-tab="accounting"]').click();
     await expect(page.locator('[data-report-template-card]').first()).toBeVisible();
 
     await page.locator('[data-design-report="trial-balance"]').click();
@@ -31,6 +32,7 @@ test('design the print of a report, then go back to the standard one', async ({ 
     // Back to the standard print from the list.
     page.once('dialog', (d) => d.accept());
     await page.goto('/templates');
+    await page.locator('[data-template-tab="accounting"]').click();
     await page.locator('[data-report-template-card]', { hasText: 'ميزان المراجعة' }).locator('button').click();
     await expect(page.locator('[data-report-template-card]', { hasText: 'ميزان المراجعة' })).toContainText('افتراضي');
     expect(errors).toEqual([]);

@@ -12,7 +12,6 @@ const totals = computed(() => ({
     debit: props.transactions.reduce((s, t) => s + (Number(t.debit) || 0), 0),
     credit: props.transactions.reduce((s, t) => s + (Number(t.credit) || 0), 0),
 }));
-const printPage = () => window.print();
 </script>
 
 <template>
@@ -20,8 +19,7 @@ const printPage = () => window.print();
         <Head :title="`كشف حساب المورد - ${supplier.name}`" />
         <PageHeader :title="`كشف حساب المورد: ${supplier.name}`" :crumbs="[{ label: 'المشتريات' }, { label: 'الموردون', href: route('purchases.suppliers.index') }, { label: 'كشف حساب' }]">
             <template #actions>
-                <button @click="printPage" class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold print:hidden">{{ $t('ui.print') }}</button>
-                <ExportButtons report="supplier-statement" :params="{ supplier_id: supplier.id, start_date: filters.start_date, end_date: filters.end_date }" permission="purchases.suppliers.export" />
+                <ExportButtons :printable="true" report="supplier-statement" :params="{ supplier_id: supplier.id, start_date: filters.start_date, end_date: filters.end_date }" permission="purchases.suppliers.export" />
             </template>
         </PageHeader>
 

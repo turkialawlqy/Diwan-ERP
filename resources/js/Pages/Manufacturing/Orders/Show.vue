@@ -24,8 +24,8 @@ const time = useForm({ work_center_id: props.order.operations?.[0]?.work_center_
 const logTime = () => time.post(route('manufacturing.orders.time', o.value.id), { preserveScroll: true, onSuccess: () => time.reset('minutes', 'quantity') });
 const pickOp = () => { const op = o.value.operations.find((x) => x.id === time.operation_id); if (op) time.work_center_id = op.work_center_id; };
 
-const rec = useForm({ quantity: '', scrap_quantity: '', scrap_abnormal: false, batch_number: '', date: today() });
-const receive = () => rec.post(route('manufacturing.orders.receive', o.value.id), { preserveScroll: true, onSuccess: () => rec.reset('quantity', 'scrap_quantity') });
+const rec = useForm({ quantity: '', scrap_quantity: '', scrap_abnormal: false, batch_number: '', serials: '', date: today() });
+const receive = () => rec.post(route('manufacturing.orders.receive', o.value.id), { preserveScroll: true, onSuccess: () => rec.reset('quantity', 'scrap_quantity', 'serials') });
 const remove = () => confirm(t('mfg_manufacturing_orders_show.delete_the_draft_order')) && router.delete(route('manufacturing.orders.destroy', o.value.id));
 const inspectionOf = (receiptId) => props.inspections.find((i) => i.source_id === receiptId);
 const input = 'w-full text-xs rounded-xl border-slate-200';
@@ -46,6 +46,8 @@ const card = 'bg-white border border-slate-200/80 rounded-2xl p-5';
                 <a v-if="$can('manufacturing.orders.print')" :href="route('manufacturing.orders.print', o.id)" target="_blank" class="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold">{{ $t('mfg_manufacturing_orders_show.job_card') }}</a>
             </template>
         </PageHeader>
+
+        <p v-if="o.scheduled_start && !['completed', 'closed', 'cancelled'].includes(o.status)" class="text-xs font-bold mb-4" :class="o.scheduled_end && o.planned_end && String(o.scheduled_end).slice(0, 10) > String(o.planned_end).slice(0, 10) ? 'text-rose-600' : 'text-slate-500'">{{ $t('mfg_manufacturing_orders_show.scheduled_from_to', { n0: String(o.scheduled_start).slice(0, 10), n1: o.scheduled_end ? String(o.scheduled_end).slice(0, 10) : '—' }) }}<span v-if="o.planned_end"> · {{ $t('mfg_manufacturing_orders_show.due_on_n', { n0: String(o.planned_end).slice(0, 10) }) }}</span></p>
 
         <div class="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
             <div :class="card"><p class="text-3xs font-bold text-slate-400">{{ $t('mfg_manufacturing_orders_show.quantity_received') }}</p><p class="text-xl font-black font-mono">{{ num(o.received_quantity) }} / {{ num(o.quantity) }}</p></div>
@@ -97,12 +99,13 @@ const card = 'bg-white border border-slate-200/80 rounded-2xl p-5';
                     <tbody><tr v-for="r in o.receipts" :key="r.id" class="border-t border-slate-100"><td class="p-2 font-mono">{{ String(r.date).slice(0, 10) }}</td><td class="p-2 font-mono">{{ num(r.quantity) }}</td><td class="p-2 font-mono">{{ num(r.scrap_quantity) }}</td><td class="p-2 font-mono">{{ money(r.total_cost) }}</td>
                         <td class="p-2"><StatusPill :status="r.status" /><Link v-if="inspectionOf(r.id)" :href="route('manufacturing.inspections.show', inspectionOf(r.id).id)" class="ms-2 text-indigo-600 font-bold">{{ $t('mfg_manufacturing_orders_show.inspect') }}</Link></td></tr>
                     <tr v-if="!o.receipts.length"><td colspan="5" class="p-4 text-center text-slate-400">{{ $t('mfg_manufacturing_orders_show.no_receipts_yet') }}</td></tr></tbody></table>
-                <form v-if="live || o.status === 'completed'" @submit.prevent="receive" class="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3">
+                <form v-if="live" @submit.prevent="receive" class="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3">
                     <template v-if="$can('manufacturing.orders.post')">
                         <input v-model.number="rec.quantity" type="text" inputmode="decimal" data-num step="0.0001" :placeholder="$t('mfg_manufacturing_orders_show.good_quantity')" :class="input" />
                         <input v-model.number="rec.scrap_quantity" type="text" inputmode="decimal" data-num step="0.0001" :placeholder="$t('mfg_manufacturing_orders_show.scrap_2')" :class="input" />
                         <input v-model="rec.batch_number" :placeholder="$t('mfg_manufacturing_orders_show.batch_number')" :class="input" />
                         <DatePicker v-model="rec.date" :class="input" />
+                        <input v-model="rec.serials" :placeholder="$t('mfg_manufacturing_orders_show.serials_optional')" :class="[input, 'col-span-2']" />
                         <label class="col-span-2 inline-flex items-center gap-2 text-xs"><input v-model="rec.scrap_abnormal" type="checkbox" class="rounded" /> {{ $t('mfg_manufacturing_orders_show.abnormal_scrap_charged_as_a_loss') }}</label>
                         <button type="submit" :disabled="rec.processing" class="col-span-2 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">{{ $t('mfg_manufacturing_orders_show.take_over') }}</button>
                         <p v-if="rec.errors.quantity || rec.errors.order" class="col-span-2 text-xs text-rose-600">{{ rec.errors.quantity || rec.errors.order }}</p>
@@ -117,6 +120,8 @@ const card = 'bg-white border border-slate-200/80 rounded-2xl p-5';
                 <div><p class="text-slate-400 font-bold mb-1">{{ $t('mfg_manufacturing_orders_show.materials_2') }}</p><p class="font-mono">{{ $t('mfg_manufacturing_orders_show.planned_n', { n0: money(sheet.planned.material) }) }}</p><p class="font-mono font-black">{{ $t('mfg_manufacturing_orders_show.actual_n', { n0: money(sheet.actual.material) }) }}</p></div>
                 <div><p class="text-slate-400 font-bold mb-1">{{ $t('mfg_manufacturing_orders_show.conversion_wages_expenses') }}</p><p class="font-mono">{{ $t('mfg_manufacturing_orders_show.planned_n', { n0: money(sheet.planned.conversion) }) }}</p><p class="font-mono font-black">{{ $t('mfg_manufacturing_orders_show.actual_n', { n0: money(sheet.actual.labour + sheet.actual.overhead) }) }}</p></div>
                 <div><p class="text-slate-400 font-bold mb-1">{{ $t('mfg_manufacturing_orders_show.total') }}</p><p class="font-mono">{{ $t('mfg_manufacturing_orders_show.planned_n', { n0: money(sheet.planned.total) }) }}</p><p class="font-mono font-black">{{ $t('mfg_manufacturing_orders_show.actual_n', { n0: money(sheet.actual.total) }) }}</p><p v-if="o.status === 'closed'" class="font-mono text-rose-600">{{ $t('mfg_manufacturing_orders_show.variances_n', { n0: money(sheet.variance) }) }}</p></div>
+                <div v-if="sheet.standard" class="col-span-full border-t border-slate-100 pt-3"><p class="text-slate-400 font-bold mb-1">{{ $t('mfg_manufacturing_orders_show.standard_costing') }}</p><p class="font-mono">{{ $t('mfg_manufacturing_orders_show.standard_unit_cost_n', { n0: money(sheet.standard.unit_cost) }) }}</p>
+                    <p v-if="o.status === 'closed'" class="font-mono">{{ $t('mfg_manufacturing_orders_show.variance_causes_n', { n0: money(sheet.standard.material_price), n1: money(sheet.standard.material_usage), n2: money(sheet.standard.conversion), n3: money(sheet.standard.other) }) }}</p></div>
             </div>
         </div>
     </AppLayout>

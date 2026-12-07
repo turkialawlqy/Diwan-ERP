@@ -12,7 +12,6 @@ import { amount } from '@/utils/format';
 const props = defineProps({ report: Object, comparison: { type: Object, default: null }, filters: Object, eosCurrent: { type: Number, default: 0 } });
 const compare = ref(props.filters.compare ?? '');
 const ledgerQuery = { end_date: props.filters.as_of };
-const printPage = () => window.print();
 </script>
 
 <template>
@@ -20,8 +19,7 @@ const printPage = () => window.print();
         <Head :title="$t('a_balance.statement_of_financial_position')" />
         <PageHeader :title="$t('a_balance.statement_of_financial_position_2')" :subtitle="$t('a_rep.as_of', { d: filters.as_of })" :crumbs="[{ label: 'المحاسبة' }, { label: 'القوائم المالية' }]">
             <template #actions>
-                <button @click="printPage" class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold">{{ $t('ui.print') }}</button>
-                <ExportButtons report="balance-sheet" :params="{ as_of: filters.as_of, compare: filters.compare }" permission="accounting.statements.export" />
+                <ExportButtons :printable="true" report="balance-sheet" :params="{ as_of: filters.as_of, compare: filters.compare }" permission="accounting.statements.export" />
             </template>
         </PageHeader>
 

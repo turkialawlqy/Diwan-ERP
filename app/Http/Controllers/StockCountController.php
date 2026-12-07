@@ -61,7 +61,7 @@ class StockCountController extends Controller
                     ->where('track_inventory', true)
                     ->where('is_kit', false)
                     ->when($validated['category_id'] ?? null, fn ($q, $c) => $q->where('category_id', $c))
-                    ->select(['id', 'average_cost'])
+                    ->select(['id', 'average_cost', 'purchase_price'])
                     ->chunkById(1000, function ($products) use ($count, $validated) {
                         $quantities = InventoryStock::where('warehouse_id', $validated['warehouse_id'])
                             ->whereIn('product_id', $products->pluck('id'))
@@ -73,7 +73,7 @@ class StockCountController extends Controller
                             'product_id' => $p->id,
                             'system_quantity' => (float) ($quantities[$p->id] ?? 0),
                             'counted_quantity' => null,
-                            'unit_cost' => (float) $p->average_cost,
+                            'unit_cost' => (float) $p->average_cost ?: (float) $p->purchase_price, // never counted in at no value
                             'created_at' => $now,
                             'updated_at' => $now,
                         ])->all());
@@ -132,7 +132,8 @@ class StockCountController extends Controller
                 $item = StockCountItem::firstOrNew(['stock_count_id' => $count->id, 'product_id' => $line['product_id']]);
                 if (! $item->exists) {
                     $item->system_quantity = (float) InventoryStock::where('warehouse_id', $count->warehouse_id)->where('product_id', $line['product_id'])->value('quantity');
-                    $item->unit_cost = (float) Product::find($line['product_id'])->average_cost;
+                    $product = Product::find($line['product_id']);
+                    $item->unit_cost = (float) $product->average_cost ?: (float) $product->purchase_price;
                 }
                 $item->counted_quantity = $line['counted_quantity'];
                 $item->save();

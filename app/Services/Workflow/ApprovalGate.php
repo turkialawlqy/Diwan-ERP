@@ -28,20 +28,30 @@ class ApprovalGate
         return $document->getMorphClass().'#'.$document->getKey();
     }
 
-    public function check(string $documentType, string $subjectKey, float $amount, string $description): void
+    /**
+     * @return ApprovalRequest|null the approval this check consumed (null when no rule applies), so a caller whose
+     *                              action then fails can hand it back (status «approved») instead of asking again
+     */
+    public function check(string $documentType, string $subjectKey, float $amount, string $description): ?ApprovalRequest
     {
         if (! $this->approvals->requiresApproval($documentType, $amount)) {
-            return;
+            return null;
         }
 
-        $approved = ApprovalRequest::where('document_type', $documentType)->where('subject_key', $subjectKey)->where('status', 'approved')->orderBy('id')->first();
+        // An approval covers the amount it was given for: a document that grew since needs a new one.
+        $approved = ApprovalRequest::where('document_type', $documentType)->where('subject_key', $subjectKey)->where('status', 'approved')->where('amount', '>=', round($amount, 2) - 0.005)->orderBy('id')->first();
         if ($approved) {
             $approved->update(['status' => 'used']);
 
-            return;
+            return $approved;
         }
 
-        $pending = ApprovalRequest::where('document_type', $documentType)->where('subject_key', $subjectKey)->where('status', 'pending')->exists();
+        // A request still waiting is brought up to the amount now asked for, so the approver decides on the real figure.
+        $waiting = ApprovalRequest::where('document_type', $documentType)->where('subject_key', $subjectKey)->where('status', 'pending')->orderBy('id')->first();
+        if ($waiting && (float) $waiting->amount < round($amount, 2) - 0.005) {
+            $waiting->update(['amount' => $amount, 'description' => mb_substr($description, 0, 255)]);
+        }
+        $pending = (bool) $waiting;
         if (! $pending) {
             ApprovalRequest::create(['document_type' => $documentType, 'subject_key' => $subjectKey, 'description' => mb_substr($description, 0, 255), 'amount' => $amount, 'requested_by' => auth()->id()]);
         }

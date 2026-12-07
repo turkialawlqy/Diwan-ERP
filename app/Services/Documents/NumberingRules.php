@@ -4,7 +4,6 @@ namespace App\Services\Documents;
 
 use App\Models\Company;
 use Carbon\CarbonInterface;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -216,7 +215,7 @@ class NumberingRules
         );
         // The legacy setting is now superseded by the rule.
         DB::table('company_settings')->where('company_id', $companyId)->where('key', "{$type}_prefix")->delete();
-        Cache::forget(Company::settingsCacheKey($companyId));
+        Company::forgetSettings($companyId);
     }
 
     /** Sequence rows of a rule's year range (it ends where the next rule starts). */

@@ -19,23 +19,26 @@ const props = defineProps({
     customers: { type: Array, default: () => [] },
     suppliers: { type: Array, default: () => [] },
     partyAccounts: { type: Object, default: () => ({}) },
+    partyGroups: { type: Object, default: () => ({}) },
     bankAccounts: { type: Array, default: () => [] },
 });
 
 // Receivable / payable lines name their customer or supplier.
 const auxOptions = (line) => {
     const type = partyType(line);
-    if (type === 'customer') return props.customers;
-    if (type === 'supplier') return props.suppliers;
+    // Only the parties that post to the chosen control account (their group's, else the general one).
+    if (type === 'customer') return props.customers.filter((c) => controlAccountOf('customer', c.customer_group_id) === Number(line.account_id));
+    if (type === 'supplier') return props.suppliers.filter((s) => controlAccountOf('supplier', s.supplier_group_id) === Number(line.account_id));
     return props.bankAccounts.filter((b) => b.account_id === line.account_id);
 };
+const controlAccountOf = (type, groupId) => Number(props.partyGroups?.[type]?.groups?.[groupId] || props.partyGroups?.[type]?.general || 0);
 const auxLabel = (o) => (o.code ? `${o.name} (${o.code})` : o.name);
 const supplierLabel = (o) => o.name;
 // Customers and suppliers are long lists: searched on the server. Inactive customers stay selectable here.
 const auxSearch = (line) => {
     const type = partyType(line);
-    if (type === 'customer') return { route: 'lookup.customers', params: { any_status: 1 } };
-    return type === 'supplier' ? 'lookup.suppliers' : null;
+    if (type === 'customer') return { route: 'lookup.customers', params: { any_status: 1, control_account: line.account_id } };
+    return type === 'supplier' ? { route: 'lookup.suppliers', params: { control_account: line.account_id } } : null;
 };
 const partyType = (line) => props.partyAccounts?.[String(line.account_id)] || null;
 const syncParty = (line) => {

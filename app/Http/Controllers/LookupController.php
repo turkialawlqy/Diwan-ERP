@@ -16,11 +16,14 @@ use App\Models\JobPosition;
 use App\Models\Product;
 use App\Models\Property;
 use App\Models\Supplier;
+use App\Models\SupplierGroup;
 use App\Models\Unit;
 use App\Models\Warehouse;
 use App\Models\WorkCenter;
 use App\Models\WorkShift;
+use App\Services\Accounting\PartyAccounts;
 use App\Services\Sales\PriceResolver;
+use App\Services\TenantManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -40,6 +43,7 @@ class LookupController extends Controller
         $q = $this->term($request);
 
         $results = Customer::query()
+            ->when($request->integer('control_account'), fn ($query, $account) => app(PartyAccounts::class)->restrictToAccount($query, 'customer', $account, (int) app(TenantManager::class)->getTenantId()))
             // Inactive customers too only for the journal entry form, which has always listed them.
             ->when(! ($request->boolean('any_status') && $this->mayUse($request, ['accounting.journals.create'])), fn ($query) => $query->where('status', 'active'))
             ->when($q !== '', fn ($query) => $query->where(fn ($w) => $w
@@ -91,6 +95,7 @@ class LookupController extends Controller
         $q = $this->term($request);
 
         $results = Supplier::query()
+            ->when($request->integer('control_account'), fn ($query, $account) => app(PartyAccounts::class)->restrictToAccount($query, 'supplier', $account, (int) app(TenantManager::class)->getTenantId()))
             ->when($request->boolean('active'), fn ($query) => $query->where('status', 'active'))
             ->when($q !== '', fn ($query) => $query->where(fn ($w) => $w
                 ->where('name', 'like', "%{$q}%")
@@ -122,6 +127,7 @@ class LookupController extends Controller
             'asset_categories' => [AssetCategory::class, 'name_ar', fn ($m) => $m->name_ar],
             'work_centers' => [WorkCenter::class, 'name', fn ($m) => $m->name],
             'customer_groups' => [CustomerGroup::class, 'code', fn ($m) => $m->name],
+            'supplier_groups' => [SupplierGroup::class, 'code', fn ($m) => $m->name],
             'accounts' => [Account::class, 'code', fn ($m) => $m->code.' - '.$m->name_ar],
             'customers' => [Customer::class, 'name', fn ($m) => $m->name],
             'properties' => [Property::class, 'name', fn ($m) => $m->name],
@@ -147,6 +153,7 @@ class LookupController extends Controller
                 // the picker accepts.
                 ->when($request->boolean('box_ledger'), fn ($q) => $q->whereIn('id', BankAccount::linkableLedgers()->pluck('id')))
                 ->when($request->boolean('receivables'), fn ($q) => $q->whereIn('id', CustomerGroup::accountOptions()->pluck('id')))
+                ->when($request->boolean('payables'), fn ($q) => $q->whereIn('id', SupplierGroup::accountOptions()->pluck('id')))
                 ->when($request->query('asset_category'), fn ($q, $field) => $q->whereIn('id', is_string($field) && isset(AssetCategory::ACCOUNTS[$field]) ? AssetCategory::accountOptions($field)->pluck('id') : []));
         }
 

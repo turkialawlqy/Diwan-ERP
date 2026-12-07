@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Purchases;
 
 use App\Http\Controllers\Controller;
 use App\Models\GoodsReceipt;
+use App\Models\GoodsReceiptItem;
 use App\Models\PurchaseOrder;
+use App\Models\QcInspection;
 use App\Services\Purchases\PurchaseCycleService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -32,7 +34,11 @@ class GoodsReceiptController extends Controller
     {
         $receipt->load(['supplier', 'warehouse:id,name_ar', 'purchaseOrder:id,order_number', 'items']);
 
-        return Inertia::render('Purchases/Receipts/Show', ['receipt' => $receipt]);
+        return Inertia::render('Purchases/Receipts/Show', [
+            'receipt' => $receipt,
+            // Quality inspections opened on the lines of this receipt.
+            'inspections' => QcInspection::where('source_type', (new GoodsReceiptItem)->getMorphClass())->whereIn('source_id', $receipt->items->pluck('id'))->get(['id', 'inspection_number', 'source_id', 'result']),
+        ]);
     }
 
     /**

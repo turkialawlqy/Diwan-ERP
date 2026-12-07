@@ -180,6 +180,15 @@ export const quickCreate = {
             text('description', 'الوصف', { span: 2 }),
         ],
     },
+    supplier_group: {
+        title: 'مجموعة موردين جديدة', route: 'purchases.supplier-groups.store', seed: 'name',
+        fields: () => [
+            text('code', 'رمز المجموعة', { required: true }),
+            text('name', 'اسم المجموعة', { required: true }),
+            { key: 'account_id', label: 'الحساب المحاسبي المرتبط', type: 'select', lookup: 'accounts', query: { type: 'liability', payables: 1 }, entity: 'account', defaults: { type: 'liability' }, empty: 'الذمم الدائنة العامة', span: 2 },
+            text('description', 'الوصف', { span: 2 }),
+        ],
+    },
     support_category: {
         title: 'تصنيف تذاكر جديد', route: 'support.settings.categories.store', seed: 'name', label: (r) => r.name,
         fields: () => [text('name', 'اسم التصنيف', { required: true, span: 2 })],

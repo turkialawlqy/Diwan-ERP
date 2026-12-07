@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Rules\BranchBox;
 use App\Services\Accounting\DocumentPoster;
 use App\Services\Accounting\PostingService;
+use App\Services\Documents\DocumentPdf;
 use App\Services\Inventory\DocumentStock;
 use App\Services\Sales\InvoiceService;
 use App\Services\Tax\TaxProfile;
@@ -633,6 +634,14 @@ class PosController extends Controller
         return Inertia::render('POS/History', [
             'orders' => $orders,
         ]);
+    }
+
+    /** The receipt of an order, drawn by the company's receipt template (the page itself is never printed). */
+    public function receipt(PosOrder $order)
+    {
+        $pdf = app(DocumentPdf::class)->make($order);
+
+        return response($pdf['content'], 200, ['Content-Type' => 'application/pdf', 'Content-Disposition' => 'inline; filename="'.$pdf['filename'].'"', 'Cache-Control' => 'private, no-store']);
     }
 
     protected function posting(): PostingService

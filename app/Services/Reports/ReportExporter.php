@@ -2,9 +2,6 @@
 
 namespace App\Services\Reports;
 
-use App\Models\Company;
-use App\Services\Documents\PdfRenderer;
-use App\Services\TenantManager;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 use Maatwebsite\Excel\Concerns\WithEvents;
@@ -100,14 +97,9 @@ class ReportExporter
             $table['subtitle'] .= ' — اقتُطع الجدول عند '.self::PDF_MAX_ROWS.' سطر، والكشف الكامل في ملف Excel';
         }
 
-        // A report with a design of the company prints with it.
+        // Every report prints with a free design: the company's own of that report, else the built-in one.
         $designs = app(ReportTemplates::class);
-        if ($report && ($template = $designs->forReport($report))) {
-            return $designs->pdf($table, $template);
-        }
 
-        $company = app(TenantManager::class)->getCompany() ?? Company::first();
-
-        return app(PdfRenderer::class)->render('pdf.report', ['table' => $table, 'companyName' => $company?->name, 'taxNumber' => $company?->tax_number], [], $table['title']);
+        return $designs->pdf($table, $report ? $designs->forReport($report) : null, (string) $report);
     }
 }

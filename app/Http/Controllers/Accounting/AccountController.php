@@ -7,6 +7,7 @@ use App\Models\Account;
 use App\Models\BankAccount;
 use App\Models\RecurringJournal;
 use App\Services\Accounting\AccountMap;
+use App\Services\Accounting\ChartPolicy;
 use App\Services\TenantManager;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -89,8 +90,19 @@ class AccountController extends Controller
             'requires_cost_center' => 'boolean',
         ], $this->messages());
 
+        $chart = app(ChartPolicy::class);
+        $companyId = app(TenantManager::class)->getTenantId();
+        // A posting account is created no shallower than the chart's minimum posting level.
+        if (empty($validated['is_parent']) && ($problem = $chart->levelProblem($chart->levelUnder(isset($validated['parent_id']) ? (int) $validated['parent_id'] : null, $companyId), $companyId))) {
+            throw ValidationException::withMessages(['parent_id' => $problem]);
+        }
+
         if (! empty($validated['parent_id'])) {
             $parent = Account::find($validated['parent_id']);
+            // With strict leaves on, a posting account is never turned into a group just by adding under it.
+            if ($parent && ($problem = $chart->childProblem($parent, $companyId))) {
+                throw ValidationException::withMessages(['parent_id' => $problem]);
+            }
             if ($parent && ! $parent->is_parent) {
                 // A posting account becomes a group under its first child: as in update(), not one with postings, nor one
                 // the system posts to (a box's ledger, a mapped role), whose postings would all be refused from then on.
@@ -147,6 +159,19 @@ class AccountController extends Controller
         // Nor does a group keep sub-accounts as a posting account: they would roll up into an account with postings of its own.
         if (array_key_exists('is_parent', $validated) && ! $validated['is_parent'] && $account->is_parent && $account->children()->exists()) {
             return back()->with('error', 'لا يمكن تحويل حساب رئيسي له حسابات فرعية إلى حساب فرعي. انقل حساباته الفرعية أولًا.');
+        }
+
+        // Moved under another parent or made a posting account: the same level rules as a new account.
+        $chart = app(ChartPolicy::class);
+        $companyId = app(TenantManager::class)->getTenantId();
+        $newParentId = isset($validated['parent_id']) ? (int) $validated['parent_id'] : null;
+        $becomesLeaf = array_key_exists('is_parent', $validated) ? ! $validated['is_parent'] : ! $account->is_parent;
+        $moved = $newParentId !== ($account->parent_id ? (int) $account->parent_id : null);
+        if ($becomesLeaf && ($moved || $account->is_parent) && ($problem = $chart->levelProblem($chart->levelUnder($newParentId, $companyId), $companyId))) {
+            return back()->with('error', $problem);
+        }
+        if ($moved && $newParentId && ($parent = Account::find($newParentId)) && ($problem = $chart->childProblem($parent, $companyId))) {
+            return back()->with('error', $problem);
         }
 
         // Postings were classified under the current type and nature; changing them would move history between statements.
@@ -344,18 +369,21 @@ class AccountController extends Controller
             'recurring' => 'لا يمكن حذف الحساب لأن القيود المتكررة تستعمله في أسطرها: {}. احذفها من «القيود المتكررة» أولًا.',
             'other_branch' => 'لا يمكن حذف الحساب لأن قيدًا متكررًا لفرع آخر يستعمله.',
             'groups' => 'لا يمكن حذف الحساب لأن مجموعات العملاء ترحّل ذممها عليه: {}. اختر لها حسابًا آخر من «مجموعات العملاء» أولًا.',
+            'supplier_groups' => 'لا يمكن حذف الحساب لأن مجموعات الموردين ترحّل ذممها عليه: {}. اختر لها حسابًا آخر من «مجموعات الموردين» أولًا.',
         ],
         'switch_off' => [
             'categories' => 'لا يمكن إيقاف الحساب لأن فئات الأصول تستعمله: {}؛ يرحّل عليه النظام قيود أصولها.',
             'recurring' => 'لا يمكن إيقاف الحساب لأن القيود المتكررة تستعمله في أسطرها: {}. أوقفها أو احذفها من «القيود المتكررة» أولًا.',
             'other_branch' => 'لا يمكن إيقاف الحساب لأن قيدًا متكررًا لفرع آخر يستعمله.',
             'groups' => 'لا يمكن إيقاف الحساب لأن مجموعات العملاء ترحّل ذممها عليه: {}. اختر لها حسابًا آخر من «مجموعات العملاء» أولًا.',
+            'supplier_groups' => 'لا يمكن إيقاف الحساب لأن مجموعات الموردين ترحّل ذممها عليه: {}. اختر لها حسابًا آخر من «مجموعات الموردين» أولًا.',
         ],
         'retype' => [
             'categories' => 'لا يمكن تغيير نوع الحساب أو طبيعته لأن فئات الأصول تستعمله: {}؛ يرحّل عليه النظام قيود أصولها.',
             'recurring' => 'لا يمكن تغيير نوع الحساب أو طبيعته لأن القيود المتكررة تستعمله في أسطرها: {}. أوقفها أو احذفها من «القيود المتكررة» أولًا.',
             'other_branch' => 'لا يمكن تغيير نوع الحساب أو طبيعته لأن قيدًا متكررًا لفرع آخر يستعمله.',
             'groups' => 'لا يمكن تغيير نوع الحساب أو طبيعته لأن مجموعات العملاء ترحّل ذممها عليه: {}. اختر لها حسابًا آخر من «مجموعات العملاء» أولًا.',
+            'supplier_groups' => 'لا يمكن تغيير نوع الحساب أو طبيعته لأن مجموعات الموردين ترحّل ذممها عليه: {}. اختر لها حسابًا آخر من «مجموعات الموردين» أولًا.',
         ],
         // The account made a group may be the one edited or the parent chosen for another.
         'group' => [
@@ -363,12 +391,14 @@ class AccountController extends Controller
             'recurring' => 'لا يمكن تحويل حساب تستعمله القيود المتكررة في أسطرها إلى حساب رئيسي: {}. أوقفها أو احذفها من «القيود المتكررة» أولًا.',
             'other_branch' => 'لا يمكن تحويل حساب يستعمله قيد متكرر لفرع آخر إلى حساب رئيسي.',
             'groups' => 'لا يمكن تحويل حساب ترحّل عليه مجموعات العملاء ذممها إلى حساب رئيسي: {}. اختر لها حسابًا آخر من «مجموعات العملاء» أولًا.',
+            'supplier_groups' => 'لا يمكن تحويل حساب ترحّل عليه مجموعات الموردين ذممها إلى حساب رئيسي: {}. اختر لها حسابًا آخر من «مجموعات الموردين» أولًا.',
         ],
         'cost_center' => [
             'categories' => 'لا يمكن اشتراط مركز تكلفة للحساب لأن فئات الأصول تستعمله: {}؛ يرحّل عليه النظام قيود أصولها ولو بلا مركز تكلفة.',
             'recurring' => 'لا يمكن اشتراط مركز تكلفة للحساب لأن القيود المتكررة تستعمله في أسطرها بلا مركز تكلفة: {}. أوقفها أو احذفها من «القيود المتكررة» أولًا.',
             'other_branch' => 'لا يمكن اشتراط مركز تكلفة للحساب لأن قيدًا متكررًا لفرع آخر يستعمله بلا مركز تكلفة.',
             'groups' => 'لا يمكن اشتراط مركز تكلفة للحساب لأن مجموعات العملاء ترحّل ذممها عليه بلا مركز تكلفة: {}. اختر لها حسابًا آخر من «مجموعات العملاء» أولًا.',
+            'supplier_groups' => 'لا يمكن اشتراط مركز تكلفة للحساب لأن مجموعات الموردين ترحّل ذممها عليه بلا مركز تكلفة: {}. اختر لها حسابًا آخر من «مجموعات الموردين» أولًا.',
         ],
     ];
 
@@ -388,7 +418,7 @@ class AccountController extends Controller
     protected function settingsProblem(Account $account, string $action = 'delete'): ?string
     {
         $problems = self::SETTINGS_PROBLEMS[$action];
-        ['categories' => $categories, 'recurring' => $entries, 'groups' => $groups] = $account->postingSettings($action !== 'delete');
+        ['categories' => $categories, 'recurring' => $entries, 'groups' => $groups, 'supplier_groups' => $supplierGroups] = $account->postingSettings($action !== 'delete');
 
         if ($categories->isNotEmpty()) {
             return str_replace('{}', $this->nameList($categories->pluck('name_ar')), $problems['categories']);
@@ -409,6 +439,9 @@ class AccountController extends Controller
 
         if ($groups->isNotEmpty()) {
             return str_replace('{}', $this->nameList($groups->pluck('name')), $problems['groups']);
+        }
+        if ($supplierGroups->isNotEmpty()) {
+            return str_replace('{}', $this->nameList($supplierGroups->pluck('name')), $problems['supplier_groups']);
         }
 
         return null;

@@ -275,4 +275,17 @@ class AdminRequestsTest extends TestCase
         $this->get(route('documents.pdf', ['type' => 'admin_request', 'id' => $request->id]))->assertOk()->assertHeader('Content-Type', 'application/pdf');
         $this->actingAs($this->salesManager)->get(route('documents.pdf', ['type' => 'admin_request', 'id' => $request->id]))->assertForbidden(); // only those who may view all requests
     }
+
+    public function test_nobody_records_the_result_of_his_own_summons(): void
+    {
+        // The sales manager himself is summoned: he heads the department, yet another party must handle his line.
+        $managerFile = Employee::where('user_id', $this->salesManager->id)->firstOrFail();
+        $line = $this->sent([$managerFile])->lines()->first();
+
+        $this->assertInvalid(fn () => $this->service()->receive($line, $this->salesManager));
+        $this->assertSame('new', $line->fresh()->status);
+        // The central party does.
+        $this->service()->receive($line->fresh(), $this->owner);
+        $this->assertSame('received', $line->fresh()->status);
+    }
 }

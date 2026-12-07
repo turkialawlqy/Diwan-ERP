@@ -18,6 +18,7 @@ class PurchaseOrder extends Model
     protected $fillable = [
         'branch_id',
         'purchase_request_id',
+        'project_id',
         'created_by',
         'approved_by',
         'approved_at',

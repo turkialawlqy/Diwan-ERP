@@ -14,6 +14,7 @@ use App\Models\PayrollItem;
 use App\Services\Accounting\DocumentPoster;
 use App\Services\Accounting\PostingService;
 use App\Services\Documents\DocumentNumberService;
+use App\Services\Projects\ProjectTimesheets;
 use App\Services\Settings\CompanyPolicy;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -36,17 +37,28 @@ class PayrollService
         protected DocumentPoster $poster,
     ) {}
 
-    public function generate(int $year, int $month, ?string $notes = null): Payroll
+    /**
+     * A run for the month: of every employee of the company, or ($branchId) of the employees of one branch.
+     * A month is paid one way or the other, never both.
+     */
+    public function generate(int $year, int $month, ?string $notes = null, ?int $branchId = null): Payroll
     {
-        return DB::transaction(function () use ($year, $month, $notes) {
-            // Employees belong to the company, not to a branch: one payroll per month for all of them,
-            // whichever branch the user is working in (the branch filter must not hide the other branch's run).
-            if (Payroll::withoutGlobalScope('branch')->where('year', $year)->where('month', $month)->lockForUpdate()->exists()) {
+        return DB::transaction(function () use ($year, $month, $notes, $branchId) {
+            $scope = (int) $branchId;
+            $existing = Payroll::withoutGlobalScope('branch')->where('year', $year)->where('month', $month)->lockForUpdate()->pluck('scope_branch_id')->map(fn ($s) => (int) $s);
+            if ($existing->contains($scope)) {
                 throw ValidationException::withMessages(['month' => 'يوجد مسير رواتب لهذا الشهر. أعد احتسابه بدلاً من إنشاء مسير جديد.']);
+            }
+            if ($scope === 0 && $existing->isNotEmpty()) {
+                throw ValidationException::withMessages(['month' => 'لهذا الشهر مسيرات فروع؛ أعدّ مسير كل فرع باقٍ على حدة.']);
+            }
+            if ($scope !== 0 && $existing->contains(0)) {
+                throw ValidationException::withMessages(['month' => 'لهذا الشهر مسير للمنشأة كلها؛ لا يُعدّ معه مسير فرع.']);
             }
 
             $payroll = Payroll::create([
-                'payroll_number' => $this->numbers->next('payroll', Carbon::create($year, $month, 1)),
+                'scope_branch_id' => $scope,
+            ] + ($scope ? ['branch_id' => $scope] : []) + ['payroll_number' => $this->numbers->next('payroll', Carbon::create($year, $month, 1)),
                 'year' => $year,
                 'month' => $month,
                 'status' => 'draft',
@@ -72,7 +84,7 @@ class PayrollService
     {
         $from = Carbon::create($payroll->year, $payroll->month, 1);
         $to = $from->copy()->endOfMonth();
-        $recorded = AttendanceRecord::whereDate('date', '>=', $from)->whereDate('date', '<=', $to)->distinct()->pluck('employee_id');
+        $recorded = AttendanceRecord::whereBetween('date', [$from->toDateString(), $to->toDateString().' 23:59:59'])->distinct()->pluck('employee_id');
         if ($recorded->isEmpty()) {
             return []; // the company does not track attendance this month
         }
@@ -80,6 +92,24 @@ class PayrollService
 
         return Employee::whereIn('id', $payroll->items()->pluck('employee_id'))->whereNotIn('id', $recorded)->whereNotIn('id', $onLeave)
             ->orderBy('name')->get(['id', 'name'])->map(fn ($e) => ['id' => $e->id, 'name' => $e->name])->all();
+    }
+
+    /** Work the draft out again; refuse, keeping the new figures, when they differ from what was shown. */
+    public function assertFresh(Payroll $payroll): void
+    {
+        $before = $this->fingerprint($payroll);
+        $this->recalculate($payroll);
+        if ($before !== $this->fingerprint($payroll)) {
+            throw ValidationException::withMessages(['payroll' => 'تغيّرت بيانات منذ آخر احتساب للمسير (مخالصة أو سلفة أو حضور أو تسوية)، فأُعيد احتسابه. راجع الأرقام الجديدة ثم اعتمده.']);
+        }
+    }
+
+    /** The figures of a run, to tell whether working it out again changed anything. */
+    protected function fingerprint(Payroll $payroll): string
+    {
+        return md5(PayrollItem::where('payroll_id', $payroll->id)->orderBy('employee_id')
+            ->get(['employee_id', 'gross_salary', 'net_salary', 'loan_deduction', 'other_deductions', 'gosi_employee', 'gosi_employer'])
+            ->map(fn ($i) => implode('|', [$i->employee_id, (float) $i->gross_salary, (float) $i->net_salary, (float) $i->loan_deduction, (float) $i->other_deductions, (float) $i->gosi_employee, (float) $i->gosi_employer]))->implode(';'));
     }
 
     /** Recalculate a draft (after attendance / adjustments changed). */
@@ -95,7 +125,8 @@ class PayrollService
         });
     }
 
-    protected function fill(Payroll $payroll): void
+    /** Employees paid in the month of a run: in service during it, and not already paid its days by a final settlement. */
+    protected function payable(Payroll $payroll)
     {
         $from = Carbon::create($payroll->year, $payroll->month, 1);
         $to = $from->copy()->endOfMonth();
@@ -105,40 +136,98 @@ class PayrollService
         $settled = EndOfServiceSettlement::whereIn('status', ['approved', 'paid'])->where('salary_due', '>', 0)
             ->whereDate('termination_date', '>=', $from)->whereDate('termination_date', '<=', $to)->pluck('employee_id');
 
-        $employees = Employee::with('departmentRef:id,cost_center_id')
+        return Employee::with('departmentRef:id,cost_center_id')
+            ->when((int) $payroll->scope_branch_id, fn ($q, $branch) => $q->where('branch_id', $branch))
             ->where(fn ($q) => $q->whereNull('hire_date')->orWhereDate('hire_date', '<=', $to))
             ->where(fn ($q) => $q->where('status', '!=', 'terminated')->orWhereDate('termination_date', '>=', $from))
-            ->whereNotIn('id', $settled)
-            ->orderBy('id')->get();
+            ->whereNotIn('id', $settled);
+    }
 
-        if ($employees->isEmpty()) {
+    protected function fill(Payroll $payroll): void
+    {
+        $found = false;
+        $now = now();
+        // A thousand employees at a time: what they need is read in a few queries and their lines written in one.
+        $this->payable($payroll)->orderBy('id')->chunkById(1000, function ($employees) use ($payroll, &$found, $now) {
+            $found = true;
+            $this->calculator->preload($employees, $payroll->year, $payroll->month);
+            $rows = [];
+            foreach ($employees as $employee) {
+                $row = $this->calculator->calculate($employee, $payroll->year, $payroll->month);
+                $rows[] = ['breakdown' => json_encode($row['breakdown'], JSON_UNESCAPED_UNICODE)] + $row
+                    + ['payroll_id' => $payroll->id, 'company_id' => $payroll->company_id, 'created_at' => $now, 'updated_at' => $now];
+            }
+            foreach (array_chunk($rows, 200) as $part) {
+                PayrollItem::insert($part);
+            }
+            $this->calculator->forget();
+        });
+
+        if (! $found) {
             throw ValidationException::withMessages(['employees' => 'لا يوجد موظفون في الخدمة خلال هذا الشهر.']);
-        }
-
-        foreach ($employees as $employee) {
-            $payroll->items()->create($this->calculator->calculate($employee, $payroll->year, $payroll->month));
         }
 
         $this->refreshTotals($payroll);
     }
 
+    /**
+     * One employee's line worked out again (an adjustment of his was added or removed): the rest of the run is
+     * not recalculated for it. Approval works the whole run out again anyway.
+     */
+    public function recalculateEmployee(Payroll $payroll, int $employeeId): void
+    {
+        DB::transaction(function () use ($payroll, $employeeId) {
+            $payroll = Payroll::whereKey($payroll->id)->lockForUpdate()->firstOrFail();
+            if ($payroll->status !== 'draft') {
+                throw ValidationException::withMessages(['payroll' => 'لا يمكن إعادة احتساب مسير معتمد.']);
+            }
+            PayrollItem::where('payroll_id', $payroll->id)->where('employee_id', $employeeId)->delete();
+            if ($employee = $this->payable($payroll)->whereKey($employeeId)->first()) {
+                $payroll->items()->create($this->calculator->calculate($employee, $payroll->year, $payroll->month));
+            }
+            $this->refreshTotals($payroll);
+        });
+    }
+
+    /** A draft made by mistake (wrong month) is dropped: it has posted nothing and consumed nothing. */
+    public function deleteDraft(Payroll $payroll): void
+    {
+        DB::transaction(function () use ($payroll) {
+            $payroll = Payroll::whereKey($payroll->id)->lockForUpdate()->firstOrFail();
+            if ($payroll->status !== 'draft') {
+                throw ValidationException::withMessages(['payroll' => 'تُحذف مسودة المسير فقط؛ ألغِ اعتماد المسير أولاً.']);
+            }
+            PayrollItem::where('payroll_id', $payroll->id)->delete();
+            $payroll->delete();
+        });
+    }
+
     public function refreshTotals(Payroll $payroll): void
     {
-        $items = PayrollItem::where('payroll_id', $payroll->id)->get();
+        // Summed by the database: a run of thousands of lines is not loaded to add it up.
+        $t = PayrollItem::where('payroll_id', $payroll->id)->selectRaw('COALESCE(SUM(basic_salary), 0) as basic, COALESCE(SUM(allowances), 0) as allowances,
+            COALESCE(SUM(bonuses), 0) as bonuses, COALESCE(SUM(absence_deduction), 0) as absence, COALESCE(SUM(overtime), 0) as overtime, COALESCE(SUM(deductions), 0) as deductions,
+            COALESCE(SUM(gosi_employee), 0) as gosi_employee, COALESCE(SUM(gosi_employer), 0) as gosi_employer, COALESCE(SUM(loan_deduction), 0) as loans, COALESCE(SUM(net_salary), 0) as net')->first();
         $payroll->update([
-            'total_basic' => round($items->sum('basic_salary'), 2),
-            'total_allowances' => round($items->sum('allowances') + $items->sum('bonuses') - $items->sum('absence_deduction'), 2),
-            'total_overtime' => round($items->sum('overtime'), 2),
-            'total_deductions' => round($items->sum('deductions'), 2),
-            'total_gosi_employee' => round($items->sum('gosi_employee'), 2),
-            'total_gosi_employer' => round($items->sum('gosi_employer'), 2),
-            'total_loans' => round($items->sum('loan_deduction'), 2),
-            'net_total' => round($items->sum('net_salary'), 2),
+            'total_basic' => round((float) $t->basic, 2),
+            'total_allowances' => round((float) $t->allowances + (float) $t->bonuses - (float) $t->absence, 2),
+            'total_overtime' => round((float) $t->overtime, 2),
+            'total_deductions' => round((float) $t->deductions, 2),
+            'total_gosi_employee' => round((float) $t->gosi_employee, 2),
+            'total_gosi_employer' => round((float) $t->gosi_employer, 2),
+            'total_loans' => round((float) $t->loans, 2),
+            'net_total' => round((float) $t->net, 2),
         ]);
     }
 
     public function approve(Payroll $payroll): void
     {
+        // What is approved is what is true today: the draft is worked out again first. A settlement approved,
+        // a loan repaid, a leaver or an adjustment since the last calculation would otherwise be posted as it
+        // was then (an instalment of a loan already settled deducted again, a full month paid to a leaver).
+        // When that changes anything the new figures are kept and shown, not approved unseen.
+        $this->assertFresh($payroll);
+
         DB::transaction(function () use ($payroll) {
             $payroll = Payroll::with('items')->whereKey($payroll->id)->lockForUpdate()->firstOrFail();
             if ($payroll->status !== 'draft') {
@@ -151,7 +240,8 @@ class PayrollService
             foreach ($payroll->items->where('loan_deduction', '>', 0) as $item) {
                 $this->repayLoans($payroll, $item);
             }
-            EmployeeAdjustment::where('year', $payroll->year)->where('month', $payroll->month)->whereNull('payroll_id')->update(['payroll_id' => $payroll->id]);
+            EmployeeAdjustment::where('year', $payroll->year)->where('month', $payroll->month)->whereNull('payroll_id')
+                ->whereIn('employee_id', PayrollItem::where('payroll_id', $payroll->id)->select('employee_id'))->update(['payroll_id' => $payroll->id]);
 
             // Penalties above the legal deduction cap are not lost: they are taken from the next month's salary.
             [$nextYear, $nextMonth] = $payroll->month === 12 ? [$payroll->year + 1, 1] : [$payroll->year, $payroll->month + 1];
@@ -176,7 +266,8 @@ class PayrollService
     {
         $periodEnd = Carbon::create($payroll->year, $payroll->month, 1)->endOfMonth();
         $loans = EmployeeLoan::where('employee_id', $item->employee_id)->where('status', 'active')->orderBy('date')->orderBy('id')->lockForUpdate()->get();
-        $due = $loans->filter(fn ($loan) => $loan->first_deduction_month?->lte($periodEnd));
+        // Salary paid in advance is recovered before the instalments of ordinary loans.
+        $due = $loans->filter(fn ($loan) => $loan->first_deduction_month?->lte($periodEnd))->sortBy(fn ($loan) => $loan->kind === 'salary_advance' ? 0 : 1)->values();
         $remaining = (float) $item->loan_deduction;
         $repayments = [];
 
@@ -207,9 +298,9 @@ class PayrollService
     {
         DB::transaction(function () use ($payroll) {
             $payroll = Payroll::with('items')->whereKey($payroll->id)->lockForUpdate()->firstOrFail();
-            if ($payroll->status !== 'approved') {
-                throw ValidationException::withMessages(['payroll' => $payroll->status === 'paid'
-                    ? 'المسير مصروف؛ لا يمكن إلغاء اعتماده. سجّل التصحيح في مسير الشهر التالي.'
+            if ($payroll->status !== 'approved' || (float) $payroll->paid_amount > 0.004) {
+                throw ValidationException::withMessages(['payroll' => $payroll->status !== 'draft'
+                    ? 'المسير مصروف؛ ألغِ صرفه أولاً ثم ألغِ اعتماده.'
                     : 'المسير غير معتمد.']);
             }
             $later = Payroll::whereIn('status', ['approved', 'paid'])
@@ -219,6 +310,7 @@ class PayrollService
             }
 
             $this->posting->reverseSource($payroll, 'إلغاء اعتماد مسير '.$payroll->payroll_number);
+            app(ProjectTimesheets::class)->forgetCosts($payroll);
 
             foreach ($payroll->items->where('loan_deduction', '>', 0) as $item) {
                 $repayments = $item->breakdown['loan_repayments'] ?? null;
@@ -261,7 +353,49 @@ class PayrollService
 
         // Salary expense per cost centre (gross less recoveries); disciplinary fines go to the workers' fund.
         $fines = round($payroll->items->sum(fn ($i) => (float) ($i->breakdown['penalties'] ?? 0)), 2);
-        foreach ($payroll->items->groupBy(fn ($i) => $i->cost_center_id ?? 0) as $cc => $items) {
+        // Employees with hours logged on projects in the month: their pay goes to those projects by the hours.
+        $timesheets = app(ProjectTimesheets::class);
+        $shares = $timesheets->shares($payroll);
+        $charges = [];
+        if ($shares) {
+            // [cost centre | project] => what it carries of the pay and of the employer's GOSI share
+            $buckets = [];
+            $put = function (?int $cc, ?int $projectId, float $salary, float $gosi) use (&$buckets) {
+                $key = ($cc ?? 0).'|'.($projectId ?? 0);
+                $buckets[$key] ??= ['cc' => $cc, 'project' => $projectId, 'salary' => 0.0, 'gosi' => 0.0];
+                $buckets[$key]['salary'] += $salary;
+                $buckets[$key]['gosi'] += $gosi;
+            };
+            foreach ($payroll->items as $item) {
+                $expense = round((float) $item->gross_salary - (float) $item->other_deductions + (float) ($item->breakdown['penalties'] ?? 0), 2);
+                $employer = round((float) $item->gosi_employer, 2);
+                $leftSalary = $expense;
+                $leftGosi = $employer;
+                foreach ($expense > 0 ? ($shares[$item->id] ?? []) : [] as $share) {
+                    $salary = min(round($expense * $share['ratio'], 2), $leftSalary);
+                    $gosi = min(round($employer * $share['ratio'], 2), $leftGosi);
+                    $leftSalary = round($leftSalary - $salary, 2);
+                    $leftGosi = round($leftGosi - $gosi, 2);
+                    $put($share['cost_center_id'], $share['project_id'], $salary, $gosi);
+                    $key = $share['project_id'].'|'.($share['boq_item_id'] ?? 0);
+                    $charges[$key] ??= ['project_id' => $share['project_id'], 'boq_item_id' => $share['boq_item_id'], 'hours' => 0.0, 'amount' => 0.0];
+                    $charges[$key]['hours'] = round($charges[$key]['hours'] + $share['hours'], 2);
+                    $charges[$key]['amount'] = round($charges[$key]['amount'] + $salary + $gosi, 2);
+                }
+                $put($item->cost_center_id ? (int) $item->cost_center_id : null, null, $leftSalary, $leftGosi);
+            }
+            foreach ($buckets as $bucket) {
+                $tag = ['cost_center_id' => $bucket['cc'], 'project_id' => $bucket['project']];
+                if (round($bucket['salary'], 2) != 0.0) {
+                    $lines[] = ['role' => 'salaries_expense', 'debit' => round($bucket['salary'], 2), 'description' => $bucket['project'] ? 'رواتب وبدلات الشهر (ساعات المشروع)' : 'رواتب وبدلات الشهر'] + $tag;
+                }
+                if (round($bucket['gosi'], 2) > 0) {
+                    $lines[] = ['role' => 'gosi_expense', 'debit' => round($bucket['gosi'], 2), 'description' => 'حصة المنشأة في التأمينات'] + $tag;
+                }
+            }
+        }
+        $timesheets->registerCosts($payroll, $date, $charges);
+        foreach ($shares ? [] : $payroll->items->groupBy(fn ($i) => $i->cost_center_id ?? 0) as $cc => $items) {
             $expense = round($items->sum('gross_salary') - $items->sum('other_deductions') + $items->sum(fn ($i) => (float) ($i->breakdown['penalties'] ?? 0)), 2);
             if ($expense != 0.0) {
                 $lines[] = ['role' => 'salaries_expense', 'debit' => $expense, 'cost_center_id' => $cc ?: null, 'description' => 'رواتب وبدلات الشهر'];
@@ -293,26 +427,53 @@ class PayrollService
         ]);
     }
 
-    public function pay(Payroll $payroll, ?int $bankAccountId, string $date): void
+    /** Pay the run: all that is left of it, or a part ($amount); it is paid once nothing is left. */
+    public function pay(Payroll $payroll, ?int $bankAccountId, string $date, ?float $amount = null): void
     {
-        DB::transaction(function () use ($payroll, $bankAccountId, $date) {
+        DB::transaction(function () use ($payroll, $bankAccountId, $date, $amount) {
             $payroll = Payroll::whereKey($payroll->id)->lockForUpdate()->firstOrFail();
             if ($payroll->status !== 'approved') {
                 throw ValidationException::withMessages(['payroll' => 'يجب اعتماد المسير قبل الصرف.']);
             }
+            $remaining = round((float) $payroll->net_total - (float) $payroll->paid_amount, 2);
+            $amount = $amount === null ? $remaining : round($amount, 2);
+            if ($amount <= 0 || $amount > $remaining + 0.005) {
+                throw ValidationException::withMessages(['amount' => 'مبلغ الدفعة يتجاوز المتبقي من صافي المسير.']);
+            }
+            $part = $amount < $remaining - 0.005 || (float) $payroll->paid_amount > 0.004;
 
             $this->posting->post([
                 'date' => $date,
                 'reference' => $payroll->payroll_number,
-                'description' => "صرف رواتب شهر {$payroll->month}/{$payroll->year}",
+                'description' => ($part ? 'دفعة من رواتب شهر ' : 'صرف رواتب شهر ')."{$payroll->month}/{$payroll->year}",
                 'source' => $payroll,
                 'lines' => [
-                    ['role' => 'salaries_payable', 'debit' => (float) $payroll->net_total],
-                    ['account_id' => $this->poster->cashAccount($bankAccountId, 'bank_transfer'), 'credit' => (float) $payroll->net_total],
+                    ['role' => 'salaries_payable', 'debit' => $amount],
+                    ['account_id' => $this->poster->cashAccount($bankAccountId, 'bank_transfer'), 'credit' => $amount],
                 ],
             ]);
 
-            $payroll->update(['status' => 'paid', 'bank_account_id' => $bankAccountId, 'payment_date' => $date, 'paid_at' => now()]);
+            $paid = round((float) $payroll->paid_amount + $amount, 2);
+            $full = $paid >= (float) $payroll->net_total - 0.005;
+            $payroll->update(['status' => $full ? 'paid' : 'approved', 'paid_amount' => $paid, 'bank_account_id' => $bankAccountId, 'payment_date' => $date, 'paid_at' => $full ? now() : null]);
+        });
+    }
+
+    /**
+     * The payment was recorded by mistake (wrong date or bank, or the transfer never went out): its entry is
+     * reversed and the run is approved again, waiting to be paid.
+     */
+    public function unpay(Payroll $payroll): void
+    {
+        DB::transaction(function () use ($payroll) {
+            $payroll = Payroll::whereKey($payroll->id)->lockForUpdate()->firstOrFail();
+            if ($payroll->status !== 'paid' && (float) $payroll->paid_amount < 0.005) {
+                throw ValidationException::withMessages(['payroll' => 'المسير غير مصروف.']);
+            }
+            // The accrual came first; every entry standing after it is a payment (one, or several parts).
+            $this->posting->entriesFor($payroll)->where('status', JournalEntry::STATUS_POSTED)->whereNull('reversal_of_id')->values()->skip(1)
+                ->each(fn (JournalEntry $payment) => $this->posting->reverse($payment, null, 'إلغاء صرف مسير '.$payroll->payroll_number));
+            $payroll->update(['status' => 'approved', 'paid_amount' => 0, 'bank_account_id' => null, 'paid_at' => null]);
         });
     }
 

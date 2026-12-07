@@ -11,6 +11,14 @@ __SSL_LINES__
     client_max_body_size 20m;
     charset utf-8;
 
+    # Compressed on the way out: the interface bundle is ~2 MB of JavaScript and every page answer is JSON.
+    gzip on;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_types text/css text/plain text/javascript application/javascript application/json application/xml image/svg+xml font/ttf;
+
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy strict-origin-when-cross-origin always;
 

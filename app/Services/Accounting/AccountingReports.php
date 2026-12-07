@@ -282,13 +282,15 @@ class AccountingReports
 
     /**
      * Trial balance with opening, period movement and closing columns, rolled
-     * up the account tree.
+     * up the account tree. $beforeClosing leaves the year-end closing entries of the period out of the movement, so a
+     * closed year still shows the revenue and expense it ended with (earlier years stay closed in the opening).
      */
-    public function trialBalance(Carbon $from, Carbon $to, bool $hideZero = true, ?int $maxLevel = null, ?int $costCenterId = null): array
+    public function trialBalance(Carbon $from, Carbon $to, bool $hideZero = true, ?int $maxLevel = null, ?int $costCenterId = null, bool $beforeClosing = false): array
     {
         $accounts = $this->accounts();
-        $opening = $costCenterId ? [] : $this->totalsBetween(null, $from->copy()->subDay());
-        $movement = $this->totalsBetween($from, $to, null, $costCenterId);
+        // A centre has an opening too: the closing entry empties its revenue and expense each year, like the account's.
+        $opening = $this->totalsBetween(null, $from->copy()->subDay(), null, $costCenterId);
+        $movement = $this->totalsBetween($from, $to, null, $costCenterId, $beforeClosing);
 
         $rows = [];
         foreach ($accounts as $account) {
@@ -323,17 +325,18 @@ class AccountingReports
             $row['debit'] = round($row['debit'], 2);
             $row['credit'] = round($row['credit'], 2);
 
+            // The totals are those of the whole ledger (its posting accounts), whatever rows the filters leave on the page.
+            if (! $row['is_parent']) {
+                foreach (array_keys($totals) as $key) {
+                    $totals[$key] += $row[$key];
+                }
+            }
+
             if ($hideZero && ! $row['opening_debit'] && ! $row['opening_credit'] && ! $row['debit'] && ! $row['credit']) {
                 continue;
             }
             if ($maxLevel && $row['level'] > $maxLevel) {
                 continue;
-            }
-
-            if (! $row['is_parent']) {
-                foreach (array_keys($totals) as $key) {
-                    $totals[$key] += $row[$key];
-                }
             }
 
             $result[] = $row;
@@ -463,7 +466,11 @@ class AccountingReports
             ->whereIn('l.cost_center_id', $ids)
             ->whereIn('e.status', self::STATUSES)
             ->when($this->branchIds(), fn ($q, $branches) => $q->whereIn('e.branch_id', $branches));
-        $inPeriod = fn () => $lines()->whereBetween('l.date', [$from->toDateString(), $to->toDateString().' 23:59:59']);
+        // The year-end closing empties each centre's revenue and expense: it counts in the opening of later periods
+        // (a new year starts from zero), never as a movement of the period, where it would hide the year's own cost.
+        $inPeriod = fn () => $lines()->whereBetween('l.date', [$from->toDateString(), $to->toDateString().' 23:59:59'])
+            ->where('e.entry_type', '!=', 'closing')
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('journal_entries as c')->whereColumn('c.id', 'e.reversal_of_id')->where('c.entry_type', 'closing'));
 
         $opening = $lines()->where('l.date', '<', $from->toDateString())->selectRaw('COALESCE(SUM(l.debit),0) - COALESCE(SUM(l.credit),0) as net')->value('net');
         $totals = $inPeriod()->selectRaw('COALESCE(SUM(l.debit),0) as debit, COALESCE(SUM(l.credit),0) as credit')->first();
@@ -890,7 +897,7 @@ class AccountingReports
         [$role, $partyType, $docTable, $partyColumn, $partyModel] = $payables
             ? ['payables', 'supplier', 'purchase_invoices', 'supplier_id', Supplier::class]
             : ['receivables', 'customer', 'invoices', 'customer_id', Customer::class];
-        $accountIds = $payables ? [$this->map->id($role)] : (app(PartyAccounts::class)->receivableAccountIds() ?: [$this->map->id($role)]);
+        $accountIds = app(PartyAccounts::class)->accountIds($payables ? 'supplier' : 'customer') ?: [$this->map->id($role)];
         $sign = $payables ? -1 : 1;
 
         $balances = DB::table('journal_entry_lines as l')
@@ -1188,12 +1195,20 @@ class AccountingReports
 
         // Input VAT that is posted to the ledger from project / contracting records rather than purchase documents:
         // direct project costs, subcontractor certificates and hired-in equipment bills.
-        $projectCosts = DB::table('project_costs')->where('company_id', $companyId)->whereBetween('date', $range)->where('vat_amount', '>', 0)
+        // (those that carry a supplier bill are already in the purchase invoices above)
+        $projectCosts = DB::table('project_costs')->where('company_id', $companyId)->whereBetween('date', $range)->where('vat_amount', '>', 0)->whereNull('purchase_invoice_id')
             ->selectRaw('COALESCE(SUM(amount),0) as amount, COALESCE(SUM(vat_amount),0) as vat')->first();
         $add(7, 'amount', (float) $projectCosts->amount, (float) $projectCosts->vat);
-        $certificates = DB::table('subcontract_certificates')->where('company_id', $companyId)->whereBetween('date', $range)->where('vat_amount', '>', 0)
+        // Cancelled ones leave the return in the period their reversal was booked (the same one when it was still open).
+        $cancelledCosts = DB::table('project_costs')->where('company_id', $companyId)->whereBetween('cancelled_on', $range)->where('vat_amount', '>', 0)
+            ->selectRaw('COALESCE(SUM(amount),0) as amount, COALESCE(SUM(vat_amount),0) as vat')->first();
+        $add(7, 'amount', -(float) $cancelledCosts->amount, -(float) $cancelledCosts->vat);
+        $certificates = DB::table('subcontract_certificates')->where('company_id', $companyId)->whereBetween('date', $range)->where('vat_amount', '>', 0)->whereNull('purchase_invoice_id')->where('status', '!=', 'draft')
             ->selectRaw('COALESCE(SUM(current_value),0) as amount, COALESCE(SUM(vat_amount),0) as vat')->first();
         $add(7, 'amount', (float) $certificates->amount, (float) $certificates->vat);
+        $cancelledCertificates = DB::table('subcontract_certificates')->where('company_id', $companyId)->whereBetween('cancelled_on', $range)->where('vat_amount', '>', 0)
+            ->selectRaw('COALESCE(SUM(current_value),0) as amount, COALESCE(SUM(vat_amount),0) as vat')->first();
+        $add(7, 'amount', -(float) $cancelledCertificates->amount, -(float) $cancelledCertificates->vat);
         $hiredIn = DB::table('equipment_billings')->where('company_id', $companyId)->where('direction', 'in')->whereBetween('period_to', $range)->where('tax_amount', '>', 0)
             ->selectRaw('COALESCE(SUM(amount),0) as amount, COALESCE(SUM(tax_amount),0) as vat')->first();
         $add(7, 'amount', (float) $hiredIn->amount, (float) $hiredIn->vat);

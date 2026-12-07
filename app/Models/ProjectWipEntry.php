@@ -10,9 +10,9 @@ class ProjectWipEntry extends Model
 {
     use BelongsToCompany;
 
-    protected $fillable = ['company_id', 'project_id', 'branch_id', 'date', 'earned', 'billed', 'amount', 'status', 'created_by'];
+    protected $fillable = ['company_id', 'project_id', 'branch_id', 'date', 'earned', 'billed', 'amount', 'status', 'created_by', 'method', 'percent', 'loss_provision'];
 
-    protected $casts = ['date' => 'date', 'earned' => 'decimal:2', 'billed' => 'decimal:2', 'amount' => 'decimal:2'];
+    protected $casts = ['date' => 'date', 'earned' => 'decimal:2', 'billed' => 'decimal:2', 'amount' => 'decimal:2', 'percent' => 'decimal:2', 'loss_provision' => 'decimal:2'];
 
     public function project(): BelongsTo
     {

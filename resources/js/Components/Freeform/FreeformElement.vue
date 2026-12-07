@@ -80,7 +80,7 @@ const cellLabel = (row, col) => (props.labels ? `‹${col.label}›` : row[col.k
                     {{ c.label }}<template v-if="c.label_en"><br />{{ c.label_en }}</template>
                 </td>
             </tr>
-            <tr v-for="(row, r) in rows" :key="r" :style="{ background: el.stripe && r % 2 ? el.stripe : 'transparent' }">
+            <tr v-for="(row, r) in rows" :key="r" :style="row._bold ? { background: el.total_bg || 'transparent', fontWeight: 'bold' } : { background: el.stripe && r % 2 ? el.stripe : 'transparent' }">
                 <td v-for="(c, i) in el.columns" :key="i" :style="{ height: `${el.row_height}mm`, padding: '0 0.8mm', verticalAlign: 'middle', textAlign: c.align, whiteSpace: 'pre-line', overflow: 'hidden', borderBottom: el.row_lines ? grid : 'none', ...sep(i) }">{{ cellLabel(row, c) }}</td>
             </tr>
             <tr v-if="table.filler > 0.5"><td v-for="(c, i) in el.columns" :key="i" :style="{ height: `${table.filler}mm`, padding: 0, ...sep(i) }"></td></tr>

@@ -10,7 +10,7 @@ class ProjectDailyReport extends Model
 {
     use BelongsToCompany;
 
-    protected $fillable = ['company_id', 'project_id', 'date', 'weather', 'manpower', 'equipment', 'work_done', 'issues', 'created_by'];
+    protected $fillable = ['company_id', 'project_id', 'date', 'weather', 'manpower', 'equipment', 'work_done', 'issues', 'created_by', 'updated_by'];
 
     protected $casts = ['date' => 'date'];
 

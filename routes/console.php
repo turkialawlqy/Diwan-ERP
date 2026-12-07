@@ -33,6 +33,9 @@ Schedule::command('erp:zatca-submit')->everyTenMinutes()->withoutOverlapping()->
 // HR: end-of-service provision at the start of each month for the previous month end.
 Schedule::command('erp:hr-provision')->monthlyOn(1, '03:10')->withoutOverlapping()->onOneServer();
 
+// Contracting: revenue recognition and loss provision of the projects, for the previous month end.
+Schedule::command('erp:project-revenue')->monthlyOn(1, '03:25')->withoutOverlapping()->onOneServer();
+
 // Daily business alerts (overdue invoices, expiring documents, approvals...).
 Schedule::command('erp:purge-recycle-bin')->dailyAt('03:40')->withoutOverlapping()->onOneServer();
 Schedule::command('erp:alerts')->dailyAt('06:50')->withoutOverlapping()->onOneServer();
@@ -40,6 +43,9 @@ Schedule::command('erp:alerts')->dailyAt('06:50')->withoutOverlapping()->onOneSe
 // Encrypted backups: daily at 02:40, restore test every Sunday.
 Schedule::command('erp:backup')->dailyAt('02:40')->withoutOverlapping()->onOneServer();
 Schedule::command('erp:backup --verify')->weeklyOn(0, '04:20')->withoutOverlapping()->onOneServer();
+
+// AI assistant: Telegram pull mode and messages left unprocessed.
+Schedule::command('erp:assistant')->everyMinute()->withoutOverlapping(10)->onOneServer();
 
 // Heartbeat read by /health and erp:preflight: proves the scheduler is running.
 Schedule::call(fn () => Cache::put('scheduler:heartbeat', now()->timestamp, 3600))->everyMinute()->name('scheduler-heartbeat')->onOneServer();

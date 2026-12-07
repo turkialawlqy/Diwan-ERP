@@ -10,7 +10,7 @@ class AttendanceRecord extends Model
 {
     use BelongsToCompany;
 
-    protected $fillable = ['company_id', 'employee_id', 'date', 'check_in', 'check_out', 'worked_minutes', 'late_minutes', 'overtime_minutes', 'status', 'source', 'notes'];
+    protected $fillable = ['company_id', 'employee_id', 'date', 'check_in', 'check_out', 'worked_minutes', 'late_minutes', 'overtime_minutes', 'overtime_approved_minutes', 'overtime_decided_by', 'status', 'source', 'notes'];
 
     protected $casts = ['date' => 'date'];
 

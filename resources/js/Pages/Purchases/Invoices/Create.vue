@@ -54,6 +54,7 @@ const props = defineProps({
     defaultTaxRate: Number,
     defaultBranchId: Number,
     invoice: { type: Object, default: null }, // editing an existing bill
+    assistant: { type: Object, default: null }, // a supplier invoice read by the AI assistant, opened for review
 });
 const editing = props.invoice;
 
@@ -125,6 +126,25 @@ if (editing) {
         })),
     });
     form.defaults();
+}
+// Opened from the AI assistant's inbox: what it read from the supplier's invoice fills the form for review.
+if (!editing && props.assistant) {
+    const a = props.assistant.data || {};
+    if (props.assistant.supplier && !suppliersList.value.some((x) => x.id === props.assistant.supplier.id)) suppliersList.value.unshift(props.assistant.supplier);
+    for (const p of props.assistant.products || []) if (!productsList.value.some((x) => x.id === p.id)) productsList.value.unshift(p);
+    Object.assign(form, {
+        assistant_message_id: props.assistant.message_id,
+        supplier_id: a.supplier_id || '',
+        supplier_invoice_number: a.supplier_invoice_number || '',
+        invoice_date: a.invoice_date || today(),
+        supply_date: a.invoice_date || today(),
+        due_date: a.due_date || addDays(a.invoice_date || today(), 30),
+        notes: a.notes || '',
+        items: (a.items || []).map((i) => ({
+            product_id: i.product_id || null, item_name: i.description || '', quantity: Number(i.quantity) || 1, unit_price: Number(i.unit_price) || 0,
+            discount: Number(i.discount) || 0, tax_rate: i.tax_rate === null || i.tax_rate === undefined ? taxRate() : Number(i.tax_rate), isDropdownOpen: false,
+        })),
+    });
 }
 useUnsavedGuard(form);
 
@@ -555,6 +575,12 @@ const importLines = (lines, replace) => {
                     </button>
 </template>
 </PageHeader>
+            <div v-if="assistant && !editing" class="mb-4 p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 space-y-1" data-assistant-review>
+                <p class="font-bold">{{ $t('assistant.review_banner', { reference: assistant.reference }) }}</p>
+                <p v-if="!assistant.data.supplier_id && assistant.data.supplier_name">{{ $t('assistant.review_supplier', { name: assistant.data.supplier_name + (assistant.data.supplier_tax_number ? ' — ' + assistant.data.supplier_tax_number : '') }) }}</p>
+                <p v-if="assistant.data.total">{{ $t('assistant.review_total', { total: assistant.data.total }) }}</p>
+                <a v-if="assistant.file" :href="assistant.file" target="_blank" class="font-bold underline">{{ $t('assistant.open_file') }}</a>
+            </div>
 
             <!-- Main Form Layout -->
             <form @submit.prevent="submit" class="grid grid-cols-1 lg:grid-cols-3 gap-6">
