@@ -60,9 +60,15 @@ function Artisan($dir) {
     try { & $Php artisan @args | Out-Host; return $LASTEXITCODE } finally { Pop-Location }
 }
 # PHP workers and background processes start again from the new release (run-web / run-worker loops).
+# Diwan's own programs only (those that run from its folder): a caddy.exe or php.exe of another program on this computer is left alone.
+function Get-DiwanProcesses($names) {
+    $prefix = $Root.TrimEnd('\') + '\'
+    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $names -contains $_.Name -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }
+}
 function Restart-Php {
-    Get-Process php-cgi -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-    Get-CimInstance Win32_Process -Filter "Name = 'php.exe'" -ErrorAction SilentlyContinue |
+    Get-DiwanProcesses @('php-cgi.exe') | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Get-DiwanProcesses @('php.exe') |
         Where-Object { $_.CommandLine -match 'queue:work|schedule:work' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 function Healthy {
@@ -90,7 +96,7 @@ function Update-QueueWorker {
     [IO.File]::WriteAllText($worker, $text, (New-Object System.Text.UTF8Encoding($true)))
     # The "Diwan Worker" loop reads its script only when it starts: stop it and what it started, then start it again.
     Stop-ScheduledTask -TaskName 'Diwan Worker' -ErrorAction SilentlyContinue
-    Get-CimInstance Win32_Process -Filter "Name = 'php.exe'" -ErrorAction SilentlyContinue |
+    Get-DiwanProcesses @('php.exe') |
         Where-Object { $_.CommandLine -match 'queue:work|schedule:work' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Start-ScheduledTask -TaskName 'Diwan Worker'
     Write-Host 'The queue worker now serves every queue.' -ForegroundColor Green
@@ -149,6 +155,8 @@ try {
     Set-Junction (Join-Path $new 'storage') (Join-Path $Shared 'storage')
     Set-Junction (Join-Path $new 'public\storage') (Join-Path $Shared 'storage\app\public')
     Copy-Item (Join-Path $Shared '.env') (Join-Path $new '.env') -Force
+    # The settings hold passwords: administrators and Windows itself only, as the installer leaves them.
+    & (Join-Path $env:SystemRoot 'System32\icacls.exe') (Join-Path $new '.env') /inheritance:r /grant:r '*S-1-5-32-544:(F)' '*S-1-5-18:(F)' | Out-Null
 
     # Until the switch, the running version is untouched.
     if ((Artisan $new optimize) -ne 0) { throw 'Could not prepare the new version.' }

@@ -51,6 +51,30 @@ class DocumentNumberService
     }
 
     /**
+     * A series that restarts under each parent document and carries its number: PRJ-0001-IPC-01 (a project's
+     * billings, variations; a subcontract's certificates). The type's prefix and digits come from the coding guide.
+     */
+    public function nextWithin(string $type, string $parentNumber, int $parentId, ?int $companyId = null): string
+    {
+        $companyId ??= $this->companyId();
+        $definition = $this->definition($type);
+        $rule = $this->rules->resolve($type, $companyId);
+        $prefix = $parentNumber.'-'.$rule['prefix'];
+        $scope = 'p'.$parentId;
+
+        return DB::transaction(function () use ($type, $definition, $rule, $scope, $prefix, $companyId) {
+            $row = $this->lockedRow($companyId, $type, $scope, $prefix, $definition, $rule);
+            $number = (int) $row->next_number;
+            if ($this->exists($definition, $companyId, $this->format($prefix, $number, $rule['pad']))) {
+                $number = $this->firstFree($definition, $companyId, $prefix, (int) $rule['pad'], $number + 1);
+            }
+            DB::table('document_sequences')->where('id', $row->id)->update(['next_number' => $number + 1, 'updated_at' => now()]);
+
+            return $this->format($prefix, $number, $rule['pad']);
+        });
+    }
+
+    /**
      * Preview the next number without reserving it (for "create" forms): the number next()
      * would give now, so a number already used is never offered.
      */

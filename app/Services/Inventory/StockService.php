@@ -9,6 +9,8 @@ use App\Models\ProductBatch;
 use App\Models\ProductSerial;
 use App\Models\StockLayer;
 use App\Models\StockMovement;
+use App\Services\Accounting\DocumentPoster;
+use App\Services\Accounting\FiscalCalendar;
 use App\Services\TenantManager;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -33,7 +35,7 @@ class StockService
      *
      * $data: product_id, warehouse_id, quantity (> 0, base unit), unit_cost,
      *        type, date?, source? (Model), reference?, notes?,
-     *        batch_number?, expiry_date?, manufacture_date?, serials? [],
+     *        batch_number?, expiry_date?, manufacture_date?, serials? [], total_cost?,
      *        keep_average? (transfers / returns at current cost)
      */
     public function receive(array $data): StockMovement
@@ -68,6 +70,8 @@ class StockService
             $stock = $this->lockStock($product->id, $data['warehouse_id']);
 
             // Moving average across all warehouses of the company.
+            $costBefore = (float) $product->average_cost ?: (float) $product->purchase_price;
+            $onHand = null;
             if (empty($data['keep_average'])) {
                 $onHand = (float) InventoryStock::where('product_id', $product->id)->sum('quantity');
                 $average = $onHand > 0
@@ -86,7 +90,8 @@ class StockService
             $stock->quantity = (float) $stock->quantity + $quantity;
             $stock->save();
 
-            $movement = $this->movement($product, $data, $quantity, $unitCost, (float) $stock->quantity, $batchId);
+            // A value given with the receipt (production output) is kept to the halala: quantity x a unit cost rounded to four places drifts from the entry.
+            $movement = $this->movement($product, $data, $quantity, $unitCost, (float) $stock->quantity, $batchId, isset($data['total_cost']) ? (float) $data['total_cost'] : null);
 
             StockLayer::create([
                 'product_id' => $product->id,
@@ -97,6 +102,15 @@ class StockService
                 'remaining' => max(0, round($quantity - $deficit, 4)),
                 'unit_cost' => $unitCost,
             ]);
+
+            // Units below zero went out at the old cost and are replaced at this one: the difference is not stock.
+            // Posted (and taken off the stock value) so the inventory account and the valuation stay equal.
+            $short = $this->costingMethod() === 'fifo' ? -min($deficit, $quantity) : min(0.0, max((float) $onHand, -$quantity));
+            $variance = $onHand === null ? 0.0 : round($short * ($unitCost - $costBefore), 2);
+            if ($variance != 0.0) {
+                $this->revalue($product->id, (int) $data['warehouse_id'], $variance, ['date' => $movement->date, 'source' => $data['source'] ?? null, 'reference' => $data['reference'] ?? null, 'notes' => 'فرق تكلفة تغطية مخزون سالب']);
+                app(DocumentPoster::class)->stockAdjustment('stock_negative_cover', $variance, $movement->date, 'فرق تكلفة تغطية مخزون سالب - '.$product->name_ar);
+            }
 
             return $movement;
         });
@@ -225,12 +239,15 @@ class StockService
             $difference = round($countedQuantity - ($snapshot ?? $current), 4);
 
             if ($difference > 0) {
+                // A product that never had a cost comes in at its purchase price (and takes it as its average), not at no value.
+                $known = (float) $product->average_cost > 0;
+                $cost = $known ? (float) $product->average_cost : (float) $product->purchase_price;
                 $this->receive(array_merge($context, $this->surplusBatch($product, $warehouseId, $context), [
                     'product_id' => $productId, 'warehouse_id' => $warehouseId, 'quantity' => $difference,
-                    'unit_cost' => (float) $product->average_cost, 'keep_average' => true,
+                    'unit_cost' => $cost, 'keep_average' => $known,
                 ]));
 
-                return round($difference * (float) $product->average_cost, 2);
+                return round($difference * $cost, 2);
             }
 
             if ($difference < 0) {
@@ -431,11 +448,24 @@ class StockService
                 throw ValidationException::withMessages(['items' => "الرقم التسلسلي {$serial} موجود بالمخزون مسبقاً."]);
             }
 
-            ProductSerial::updateOrCreate(
+            $row = ProductSerial::updateOrCreate(
                 ['product_id' => $product->id, 'serial_number' => $serial],
                 ['warehouse_id' => $data['warehouse_id'], 'status' => 'in_stock', 'last_source_type' => $this->sourceType($data), 'last_source_id' => $this->sourceId($data)],
             );
+            $this->serialEvents([$row->id], $product, 'in', $data);
         }
+    }
+
+    /** Every receipt and issue of a serial is kept: the serial itself remembers its last document only. */
+    protected function serialEvents(array $serialIds, Product $product, string $direction, array $data): void
+    {
+        $stamp = now();
+        DB::table('product_serial_events')->insert(array_map(fn ($id) => [
+            'company_id' => $product->company_id, 'product_serial_id' => $id, 'product_id' => $product->id, 'direction' => $direction,
+            'type' => $data['type'] ?? null, 'source_type' => $this->sourceType($data), 'source_id' => $this->sourceId($data),
+            'reference' => isset($data['reference']) ? mb_substr((string) $data['reference'], 0, 250) : null,
+            'date' => Carbon::parse($data['date'] ?? now())->toDateString(), 'created_at' => $stamp, 'updated_at' => $stamp,
+        ], $serialIds));
     }
 
     protected function issueSerials(Product $product, array $data, float $quantity): void
@@ -468,6 +498,7 @@ class StockService
             'last_source_type' => $this->sourceType($data),
             'last_source_id' => $this->sourceId($data),
         ]);
+        $this->serialEvents($found->pluck('id')->all(), $product, 'out', $data);
     }
 
     /**
@@ -487,6 +518,10 @@ class StockService
 
     protected function movement(Product $product, array $data, float $quantity, float $unitCost, float $balance, ?int $batchId, ?float $totalCost = null): StockMovement
     {
+        // A closed period keeps its quantities as it keeps its amounts: a movement with no journal entry
+        // (a free issue, a zero-cost receipt) would otherwise slip past the ledger's own check.
+        app(FiscalCalendar::class)->assertOpen(Carbon::parse($data['date'] ?? now()), (int) $product->company_id);
+
         return StockMovement::create([
             'product_id' => $product->id,
             'warehouse_id' => $data['warehouse_id'],

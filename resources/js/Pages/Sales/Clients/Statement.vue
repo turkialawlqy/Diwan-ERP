@@ -1,5 +1,6 @@
 <script setup>
 import PageHeader from '@/Components/UI/PageHeader.vue';
+import ExportButtons from '@/Components/UI/ExportButtons.vue';
 import ShareDocument from '@/Components/Documents/ShareDocument.vue';
 import DatePicker from '@/Components/UI/DatePicker.vue';
 import { computed, ref } from 'vue';
@@ -8,7 +9,6 @@ import AppLayout from '../../../Layouts/AppLayout.vue';
 import {
     HomeIcon,
     ChevronRightIcon,
-    PrinterIcon,
     ArrowLeftIcon,
     ArrowPathIcon,
     DocumentTextIcon,
@@ -61,9 +61,6 @@ const formatDate = (dateStr) => {
     }
 };
 
-const printStatement = () => {
-    window.print();
-};
 </script>
 
 <template>
@@ -91,14 +88,7 @@ const printStatement = () => {
                         <span>العودة لقائمة العملاء</span>
                     </Link>
 
-                    <button
-                        type="button"
-                        @click="printStatement"
-                        class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs hover:shadow-indigo-500/20 flex items-center gap-2 transition-all"
-                    >
-                        <PrinterIcon class="w-4 h-4" />
-                        <span>طباعة كشف الحساب</span>
-                    </button>
+                    <ExportButtons report="customer-statement" :params="{ customer_id: client.id, start_date: filters.start_date, end_date: filters.end_date }" permission="sales.clients.view" :printable="true" />
 </template>
 </PageHeader>
 

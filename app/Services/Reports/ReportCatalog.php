@@ -17,12 +17,16 @@ use App\Models\Supplier;
 use App\Models\SupplierPayment;
 use App\Services\Accounting\AccountingControls;
 use App\Services\Accounting\AccountingReports;
+use App\Services\Accounting\AccountMap;
+use App\Services\Accounting\ChartPolicy;
 use App\Services\Accounting\ClosingChecklist;
 use App\Services\Accounting\SourceDocument;
+use App\Services\Accounting\YearEndSnapshots;
 use App\Services\Purchases\SupplierStatement;
 use App\Services\Tax\WithholdingReport;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The reports that can be downloaded as Excel / PDF. Each builder reads the same service the report page
@@ -58,6 +62,9 @@ class ReportCatalog
         'budget-dimensions' => 'accounting.controls.export',
         'forecast-vs-actual' => 'accounting.controls.export',
         'closing-checklist' => 'accounting.controls.export',
+        'year-reconciliation' => 'accounting.controls.export',
+        'inventory-reconciliation' => 'accounting.controls.export',
+        'chart-conflicts' => 'accounting.controls.export',
         'approval-flow' => 'accounting.controls.export',
         'project-allocation' => 'projects.allocations.export',
         'cash-forecast' => 'accounting.controls.export',
@@ -70,6 +77,8 @@ class ReportCatalog
         'tx-journal-lines' => 'accounting.journals.export',
         // Equipment, HR and inventory reports (ExtraReports).
         ...ExtraReports::PERMISSIONS,
+        // Screens that used to print the page itself (PrintedReports).
+        ...PrintedReports::PERMISSIONS,
     ];
 
     public function __construct(protected AccountingReports $reports) {}
@@ -85,6 +94,10 @@ class ReportCatalog
             return app(ExtraReports::class)->build($key, $request);
         }
 
+        if (isset(PrintedReports::PERMISSIONS[$key])) {
+            return app(PrintedReports::class)->build($key, $request);
+        }
+
         return match ($key) {
             'income-statement' => $this->incomeStatement($request),
             'balance-sheet' => $this->balanceSheet($request),
@@ -96,6 +109,9 @@ class ReportCatalog
             'budget-dimensions' => $this->controlBudgetDimensions($request),
             'forecast-vs-actual' => $this->controlForecastVsActual(),
             'closing-checklist' => $this->controlClosingChecklist($request),
+            'year-reconciliation' => $this->controlYearReconciliation($request),
+            'inventory-reconciliation' => $this->controlInventoryReconciliation($request),
+            'chart-conflicts' => $this->controlChartConflicts(),
             'approval-flow' => $this->controlApprovalFlow($request),
             'project-allocation' => $this->projectAllocation($request),
             'vat-return' => $this->vatReturn($request),
@@ -228,8 +244,8 @@ class ReportCatalog
     protected function trialBalance(Request $request): array
     {
         [$from, $to] = $this->range($request);
-        $v = $request->validate(['level' => 'nullable|integer|min:1|max:10', 'show_zero' => 'nullable|boolean', 'cost_center_id' => 'nullable|tenant_exists:cost_centers,id']);
-        $r = $this->reports->trialBalance($from, $to, ! ($v['show_zero'] ?? false), $v['level'] ?? null, $v['cost_center_id'] ?? null);
+        $v = $request->validate(['level' => 'nullable|integer|min:1|max:10', 'show_zero' => 'nullable|boolean', 'before_closing' => 'nullable|boolean', 'cost_center_id' => 'nullable|tenant_exists:cost_centers,id']);
+        $r = $this->reports->trialBalance($from, $to, ! ($v['show_zero'] ?? false), $v['level'] ?? null, $v['cost_center_id'] ?? null, (bool) ($v['before_closing'] ?? false));
 
         $rows = array_map(fn ($row) => ['code' => $row['code'], 'name' => $row['name']] + array_intersect_key($row, array_flip(['opening_debit', 'opening_credit', 'debit', 'credit', 'closing_debit', 'closing_credit'])), $r['rows']);
         $rows[] = ['code' => '', 'name' => 'الإجمالي'] + $r['totals'];
@@ -533,6 +549,114 @@ class ReportCatalog
         return $this->table('قائمة تحقق إقفال الفترة', $year ? $year->name.' — '.($open ? $open.' بند يحتاج معالجة' : 'كل البنود مكتملة') : 'لا سنة مالية', [
             ['item', 'البند'], ['status', 'الحالة'], ['count', 'العدد', 'number'], ['detail', 'ما المطلوب'],
         ], $rows);
+    }
+
+    /** Accounts that break the chart's level rules today; the system changes none of them. */
+    protected function controlChartConflicts(): array
+    {
+        $chart = app(ChartPolicy::class);
+        $rows = $chart->conflicts();
+        $settings = $chart->settings();
+        $rules = 'الحسابات الفرعية نهائية: '.($settings['strict_leaves'] ? 'مفعّل' : 'غير مفعّل').' — الحد الأدنى لمستوى الترحيل: '.($settings['min_posting_level'] ?? 'غير محدد');
+
+        return $this->table('تعارضات دليل الحسابات مع ضوابط المستويات', count($rows).' تعارض — '.$rules, [
+            ['code', 'الرمز'], ['name', 'الحساب'], ['level', 'المستوى', 'number'], ['problem', 'التعارض'], ['lines', 'عدد الحركات', 'number'],
+        ], $rows);
+    }
+
+    /** The year asked for, else the latest closed one, else the current one. */
+    protected function reconciliationYear(Request $request): ?FiscalYear
+    {
+        $request->validate(['fiscal_year_id' => 'nullable|tenant_exists:fiscal_years,id']);
+
+        return $request->filled('fiscal_year_id') ? FiscalYear::find($request->integer('fiscal_year_id'))
+            : (FiscalYear::where('status', 'closed')->orderByDesc('start_date')->first() ?? FiscalYear::whereDate('start_date', '<=', now())->orderByDesc('start_date')->first());
+    }
+
+    /** Closing balances kept at the year-end closing against the ledger today: the next year opens with them. */
+    protected function controlYearReconciliation(Request $request): array
+    {
+        $columns = [['branch', 'الفرع'], ['item', 'البند'], ['snapshot', 'الرصيد عند الإقفال', 'money'], ['ledger', 'رصيد الدفتر الآن', 'money'], ['difference', 'الفرق', 'money']];
+        $title = 'مطابقة الأرصدة الختامية والافتتاحية';
+        if (! $year = $this->reconciliationYear($request)) {
+            return $this->table($title, 'لا سنة مالية', $columns, []);
+        }
+
+        $snapshots = app(YearEndSnapshots::class);
+        $closings = DB::table('fiscal_year_closings')->where('fiscal_year_id', $year->id)->get(['branch_id', 'net_result']);
+        if ($closings->isEmpty()) {
+            return $this->table($title, $year->name.' — لم يُقفل أي فرع في هذه السنة بعد', $columns, []);
+        }
+        if (! $snapshots->hasBalances($year)) {
+            return $this->table($title, $year->name.' — أُقفلت قبل حفظ لقطات الأرصدة؛ أعد فتحها وإقفالها لتُحفظ لقطة تُطابَق', $columns, []);
+        }
+
+        $branches = DB::table('branches')->where('company_id', $year->company_id)->pluck('name_ar', 'id');
+        $branchName = fn (?int $id) => $id ? ($branches[$id] ?? "#{$id}") : 'بدون فرع';
+        $accounts = Account::withoutGlobalScopes()->where('company_id', $year->company_id)->get(['id', 'code', 'name_ar'])->keyBy('id');
+        $rows = [];
+        $bold = [];
+        $problems = 0;
+
+        foreach ($closings as $closing) {
+            $branchId = $closing->branch_id === null ? null : (int) $closing->branch_id;
+            $left = $snapshots->residualResult($year, $branchId);
+            $rows[] = ['branch' => $branchName($branchId), 'item' => 'إيرادات ومصروفات السنة بعد الإقفال (يجب أن تكون صفرًا)', 'snapshot' => 0.0, 'ledger' => $left, 'difference' => $left];
+            $bold[] = count($rows) - 1;
+            $problems += abs($left) > 0.009 ? 1 : 0;
+        }
+        foreach ($snapshots->balanceDifferences($year) as $d) {
+            $account = $accounts->get($d['account_id']);
+            $rows[] = ['branch' => $branchName($d['branch_id']), 'item' => $account ? "{$account->code} - {$account->name_ar}" : "#{$d['account_id']}", 'snapshot' => $d['snapshot'], 'ledger' => $d['ledger'], 'difference' => $d['difference']];
+            $problems++;
+        }
+
+        return $this->table($title, $year->name.' — '.($problems ? $problems.' فرق: رصيد افتتاح السنة التالية لم يعد يساوي ما أُقفلت به هذه السنة' : 'مطابقة: افتتاح السنة التالية يساوي ختام هذه السنة'), $columns, $rows, $bold);
+    }
+
+    /** Stock value from the movements against the inventory account, at the year's end (today while the year runs), and against the kept snapshot once closed. */
+    protected function controlInventoryReconciliation(Request $request): array
+    {
+        $columns = [['item', 'البند'], ['quantity', 'الكمية', 'number'], ['value', 'القيمة', 'money'], ['other', 'المقابل', 'money'], ['difference', 'الفرق', 'money']];
+        $title = 'مطابقة المخزون مع الدفتر';
+        if (! $year = $this->reconciliationYear($request)) {
+            return $this->table($title, 'لا سنة مالية', $columns, []);
+        }
+
+        $snapshots = app(YearEndSnapshots::class);
+        $asOf = $year->end_date->copy()->min(now())->toDateString();
+        $until = $asOf.' 23:59:59';
+        $warehouses = DB::table('warehouses')->where('company_id', $year->company_id)->pluck('name_ar', 'id');
+        $rows = [];
+        $bold = [];
+
+        $perWarehouse = DB::table('stock_movements')->where('company_id', $year->company_id)->where('date', '<=', $until)->groupBy('warehouse_id')
+            ->selectRaw('warehouse_id, SUM(quantity) as quantity, SUM(total_cost) as value')->get();
+        foreach ($perWarehouse as $w) {
+            $rows[] = ['item' => 'مستودع: '.($warehouses[$w->warehouse_id] ?? "#{$w->warehouse_id}"), 'quantity' => round((float) $w->quantity, 4), 'value' => round((float) $w->value, 2), 'other' => null, 'difference' => null];
+        }
+        $stock = round((float) $perWarehouse->sum('value'), 2);
+        $accountId = app(AccountMap::class)->find('inventory', $year->company_id);
+        $ledger = $accountId ? round((float) DB::table('journal_entry_lines as l')->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
+            ->where('e.company_id', $year->company_id)->whereIn('e.status', [JournalEntry::STATUS_POSTED, JournalEntry::STATUS_REVERSED])
+            ->where('l.account_id', $accountId)->where('l.date', '<=', $until)->selectRaw('COALESCE(SUM(l.debit - l.credit), 0) as balance')->value('balance'), 2) : 0.0;
+        $gap = round($stock - $ledger, 2);
+        $rows[] = ['item' => 'قيمة المخزون من الحركات مقابل رصيد حساب المخزون في الدفتر', 'quantity' => null, 'value' => $stock, 'other' => $ledger, 'difference' => $gap];
+        $bold[] = count($rows) - 1;
+
+        $changed = 0;
+        if ($snapshots->hasStock($year)) {
+            $products = DB::table('products')->where('company_id', $year->company_id)->pluck('name_ar', 'id');
+            foreach ($snapshots->stockDifferences($year) as $d) {
+                $rows[] = ['item' => 'تغيّر بعد الإقفال: '.($products[$d['product_id']] ?? "#{$d['product_id']}").' — '.($warehouses[$d['warehouse_id']] ?? "#{$d['warehouse_id']}"),
+                    'quantity' => round($d['quantity'] - $d['snapshot_quantity'], 4), 'value' => $d['value'], 'other' => $d['snapshot_value'], 'difference' => round($d['value'] - $d['snapshot_value'], 2)];
+                $changed++;
+            }
+        }
+
+        $state = abs($gap) > 0.009 ? 'فرق '.number_format($gap, 2).' بين المخزون والدفتر' : 'المخزون يطابق الدفتر';
+
+        return $this->table($title, "{$year->name} — حتى {$asOf} — {$state}".($changed ? "، و{$changed} صنف تغيّر عن لقطة الإقفال" : ''), $columns, $rows, $bold);
     }
 
     protected function projectAllocation(Request $request): array

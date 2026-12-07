@@ -29,6 +29,8 @@ class ApprovalService
         'loan' => 'hr.loans.approve',
         'settlement' => 'hr.settlements.approve',
         'progress_billing' => 'projects.billings.approve',
+        'project_variation' => 'projects.variations.approve',
+        'subcontract_certificate' => 'projects.subcontracts.approve',
         'payment_request' => 'finance.payment_requests.approve',
     ];
 
@@ -46,6 +48,8 @@ class ApprovalService
         'loan' => 'سلف الموظفين',
         'settlement' => 'مخالصات نهاية الخدمة',
         'progress_billing' => 'مستخلصات المشاريع',
+        'project_variation' => 'أوامر التغيير في المشاريع',
+        'subcontract_certificate' => 'مستخلصات مقاولي الباطن',
         'payment_request' => 'طلبات الصرف',
     ];
 

@@ -1,4 +1,5 @@
 <script setup>
+import { vFloatMenu } from '@/directives/floatMenu';
 import { useI18n } from 'vue-i18n';
 import PageHeader from '@/Components/UI/PageHeader.vue';
 import ImportButton from '@/Components/UI/ImportButton.vue';
@@ -205,7 +206,7 @@ const removeQuotation = (q) => {
 
                                     <div 
                                         v-if="activeMenu === q.id"
-                                        class="absolute start-0 sm:start-auto end-6 top-12 w-48 bg-white rounded-xl shadow-lg border border-slate-100 py-1.5 z-30 text-xs font-medium text-slate-700"
+                                        v-float-menu class="fixed start-0 sm:start-auto end-6 top-12 w-48 bg-white rounded-xl shadow-lg border border-slate-100 py-1.5 z-30 text-xs font-medium text-slate-700"
                                     >
                                         <Link 
                                             :href="route('sales.quotations.show', q.id)"

@@ -72,7 +72,8 @@ class AlertService
         }
 
         $expiringDocs = EmployeeDocument::whereNotNull('expiry_date')->whereDate('expiry_date', '<=', $soon)->whereHas('employee', fn ($q) => $q->where('status', '!=', 'terminated'))->count()
-            + Employee::where('status', '!=', 'terminated')->whereNotNull('id_expiry')->whereDate('id_expiry', '<=', $soon)->count();
+            + Employee::where('status', '!=', 'terminated')->whereNotNull('id_expiry')->whereDate('id_expiry', '<=', $soon)->count()
+            + Employee::where('status', '!=', 'terminated')->whereNotNull('passport_expiry')->whereDate('passport_expiry', '<=', $soon)->count();
         if ($expiringDocs) {
             $alerts[] = $this->alert('expiring_documents', 'hr.employees.view', 'وثائق موظفين تنتهي قريباً', "{$expiringDocs} وثيقة (هوية/إقامة/جواز/عقد) تنتهي خلال 30 يوماً", route('hr.employees.index', [], false), 'warning');
         }

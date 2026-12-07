@@ -8,12 +8,14 @@ import { date } from '@/utils/format';
 import { amount } from '@/utils/format';
 const { t } = useI18n();
 
-const props = defineProps({ year: Object, branches: Array, warnings: Array, ended: Boolean });
+const props = defineProps({ year: Object, branches: Array, warnings: Array, ended: Boolean, checklist: { type: Array, default: () => [] }, preview: { type: Array, default: () => [] } });
 const mode = ref('all');
 const pending = computed(() => props.branches.filter((b) => !b.closed));
 const blocked = computed(() => pending.value.filter((b) => !b.ready));
 const ready = computed(() => pending.value.filter((b) => b.ready));
-const canClose = computed(() => props.ended && (mode.value === 'all' ? !blocked.value.length && pending.value.length >= 0 : ready.value.length > 0));
+// Drafts are judged branch by branch in the table above; every other failed check stops the whole year.
+const blockers = computed(() => props.checklist.filter((c) => c.status === 'fail' && c.key !== 'drafts'));
+const canClose = computed(() => props.ended && !blockers.value.length && (mode.value === 'all' ? !blocked.value.length && pending.value.length >= 0 : ready.value.length > 0));
 const submit = () => {
     if (confirm(t('a_year_close.confirm', { name: props.year.name }))) {
         router.post(route('accounting.fiscal-years.close', props.year.id), { mode: mode.value });
@@ -51,6 +53,49 @@ const submit = () => {
                 </tbody>
             </table>
         </div>
+
+        <div v-if="checklist.length" class="bg-white border border-slate-200 rounded-2xl overflow-hidden mb-4" data-close-checklist>
+            <div class="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center gap-3">
+                <h2 class="text-sm font-bold text-slate-700">{{ $t('a_year_close.checklist') }}</h2>
+                <span v-if="blockers.length" class="text-xs font-bold text-rose-600" data-close-blockers>{{ $t('a_year_close.blockers_note') }}</span>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-xs">
+                    <thead class="bg-slate-50 text-slate-500"><tr><th class="text-start px-4 py-2">{{ $t('a_year_close.check') }}</th><th class="px-4 py-2">{{ $t('a_year_close.pending') }}</th><th class="px-4 py-2">{{ $t('a_year_close.status') }}</th><th class="text-start px-4 py-2"></th></tr></thead>
+                    <tbody>
+                        <tr v-for="c in checklist" :key="c.key" class="border-t border-slate-100" :data-check="c.key" :data-check-status="c.status">
+                            <td class="px-4 py-2 font-bold">{{ c.label }}</td>
+                            <td class="px-4 py-2 text-center font-mono">{{ c.count }}</td>
+                            <td class="px-4 py-2 text-center font-bold whitespace-nowrap" :class="c.status === 'ok' ? 'text-emerald-600' : c.status === 'warn' ? 'text-amber-600' : 'text-rose-600'">
+                                {{ c.status === 'ok' ? $t('a_year_close.passed') : c.status === 'warn' ? $t('a_year_close.warning') : $t('a_year_close.blocker') }}
+                            </td>
+                            <td class="px-4 py-2 text-slate-500">{{ c.status === 'ok' ? '' : c.detail }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <details v-for="p in preview" :key="p.branch_id ?? 'none'" class="bg-white border border-slate-200 rounded-2xl overflow-hidden mb-4" data-close-preview>
+            <summary class="px-4 py-3 cursor-pointer text-sm font-bold text-slate-700 flex flex-wrap items-center gap-3">
+                <span>{{ $t('a_year_close.preview_entry', { name: p.name }) }}</span>
+                <span class="font-mono text-xs" :class="p.net >= 0 ? 'text-emerald-700' : 'text-rose-700'">{{ amount(p.net) }}</span>
+            </summary>
+            <div class="overflow-x-auto border-t border-slate-100">
+                <table class="w-full text-xs">
+                    <thead class="bg-slate-50 text-slate-500"><tr><th class="text-start px-4 py-2">{{ $t('a_year_close.account') }}</th><th class="text-start px-4 py-2">{{ $t('a_year_close.cost_center') }}</th><th class="text-start px-4 py-2">{{ $t('a_year_close.project') }}</th><th class="text-end px-4 py-2">{{ $t('a_year_close.debit') }}</th><th class="text-end px-4 py-2">{{ $t('a_year_close.credit') }}</th></tr></thead>
+                    <tbody>
+                        <tr v-for="(l, i) in p.lines" :key="i" class="border-t border-slate-100">
+                            <td class="px-4 py-1.5">{{ l.account }}</td>
+                            <td class="px-4 py-1.5 text-slate-500">{{ l.cost_center ?? '—' }}</td>
+                            <td class="px-4 py-1.5 text-slate-500">{{ l.project ?? '—' }}</td>
+                            <td class="px-4 py-1.5 text-end font-mono">{{ l.debit ? amount(l.debit) : '' }}</td>
+                            <td class="px-4 py-1.5 text-end font-mono">{{ l.credit ? amount(l.credit) : '' }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </details>
 
         <div class="bg-white border border-slate-200 rounded-2xl p-4 text-xs space-y-3">
             <label class="flex items-start gap-2"><input type="radio" v-model="mode" value="all" class="mt-0.5" /><span><b>{{ $t('a_year_close.all_or_nothing') }}</b> {{ $t('a_year_close.the_system_closes_only_if_every') }}</span></label>

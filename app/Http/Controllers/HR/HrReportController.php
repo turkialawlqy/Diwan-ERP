@@ -3,11 +3,15 @@
 namespace App\Http\Controllers\HR;
 
 use App\Http\Controllers\Controller;
+use App\Models\AttendanceRecord;
 use App\Models\Employee;
+use App\Models\EmployeeDocument;
+use App\Models\EmployeeLoan;
 use App\Models\JournalEntry;
 use App\Models\Payroll;
 use App\Models\PayrollItem;
 use App\Services\Accounting\AccountMap;
+use App\Services\HR\LeaveService;
 use App\Services\Settings\CompanyPolicy;
 use App\Services\TenantManager;
 use Illuminate\Http\Request;
@@ -154,6 +158,107 @@ class HrReportController extends Controller
             'total' => $summarise($employees),
             'thresholds' => ['full' => $full, 'half' => $half],
         ];
+    }
+
+    /** Documents, visas, insurance, residence permits and passports ending within so many days (or already ended). */
+    public function documents(Request $request)
+    {
+        $days = max(0, min(730, (int) $request->input('days', 60)));
+        $type = in_array($request->input('type'), [...EmployeeDocument::TYPES, 'id_expiry', 'passport_expiry'], true) ? $request->input('type') : '';
+        $until = today()->addDays($days)->toDateString();
+        $rows = collect();
+        if (! in_array($type, ['id_expiry', 'passport_expiry'], true)) {
+            $rows = EmployeeDocument::with('employee:id,name,employee_number,status')->whereNotNull('expiry_date')->whereDate('expiry_date', '<=', $until)
+                ->when($type, fn ($q) => $q->where('type', $type))->whereHas('employee', fn ($q) => $q->where('status', '!=', 'terminated'))
+                ->orderBy('expiry_date')->limit(2000)->get()
+                ->map(fn ($d) => ['employee_number' => $d->employee->employee_number, 'employee' => $d->employee->name, 'type' => $d->type, 'number' => $d->number, 'expiry_date' => $d->expiry_date->toDateString()]);
+        }
+        foreach (['id_expiry', 'passport_expiry'] as $field) {
+            if ($type && $type !== $field) {
+                continue;
+            }
+            $rows = $rows->concat(Employee::where('status', '!=', 'terminated')->whereNotNull($field)->whereDate($field, '<=', $until)->limit(2000)
+                ->get(['id', 'name', 'employee_number', 'national_id', 'passport_number', $field])
+                ->map(fn ($e) => ['employee_number' => $e->employee_number, 'employee' => $e->name, 'type' => $field, 'number' => $field === 'id_expiry' ? $e->national_id : $e->passport_number, 'expiry_date' => Carbon::parse($e->{$field})->toDateString()]));
+        }
+        $rows = $rows->map(fn ($r) => $r + ['days_left' => (int) today()->diffInDays(Carbon::parse($r['expiry_date']), false)])->sortBy('expiry_date')->values()->all();
+
+        return $this->table($request, 'documents', ['employee_number', 'employee', 'type', 'number', 'expiry_date', 'days_left'], $rows, ['days' => $days, 'type' => $type]);
+    }
+
+    /** Approved and paid payrolls of a year by month and department. */
+    public function payrollSummary(Request $request)
+    {
+        $year = (int) $request->input('year', today()->year);
+        $rows = PayrollItem::query()->join('payrolls', 'payrolls.id', '=', 'payroll_items.payroll_id')
+            ->join('employees', 'employees.id', '=', 'payroll_items.employee_id')->leftJoin('departments', 'departments.id', '=', 'employees.department_id')
+            ->where('payrolls.year', $year)->whereIn('payrolls.status', ['approved', 'paid'])
+            ->groupBy('payrolls.month', 'departments.id', 'departments.name')->orderBy('payrolls.month')->orderBy('departments.name')
+            ->get([
+                'payrolls.month as month', 'departments.name as department', DB::raw('COUNT(*) as employees'), DB::raw('SUM(payroll_items.gross_salary) as gross'),
+                DB::raw('SUM(payroll_items.overtime) as overtime'), DB::raw('SUM(payroll_items.deductions) as deductions'), DB::raw('SUM(payroll_items.gosi_employer) as gosi_employer'), DB::raw('SUM(payroll_items.net_salary) as net'),
+            ])
+            ->map(fn ($r) => ['month' => sprintf('%d-%02d', $year, $r->month), 'department' => $r->department ?: '—', 'employees' => (int) $r->employees, 'gross' => round((float) $r->gross, 2),
+                'overtime' => round((float) $r->overtime, 2), 'deductions' => round((float) $r->deductions, 2), 'gosi_employer' => round((float) $r->gosi_employer, 2), 'net' => round((float) $r->net, 2)])->all();
+
+        return $this->table($request, 'payroll-summary', ['month', 'department', 'employees', 'gross', 'overtime', 'deductions', 'gosi_employer', 'net'], $rows, ['year' => $year]);
+    }
+
+    /** Annual leave of the employees at work: accrued, used, forfeited and what remains today. */
+    public function leaveBalances(Request $request, LeaveService $leaves)
+    {
+        $search = trim((string) $request->input('search', ''));
+        $rows = Employee::with('departmentRef:id,name')->where('status', 'active')
+            ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', "%{$search}%")->orWhere('employee_number', 'like', "%{$search}%")))
+            ->orderBy('name')->limit(500)->get()
+            ->map(function ($e) use ($leaves) {
+                $b = $leaves->balance($e);
+
+                return ['employee_number' => $e->employee_number, 'employee' => $e->name, 'department' => $e->departmentRef?->name ?: '—', 'hire_date' => $e->hire_date ? Carbon::parse($e->hire_date)->toDateString() : null,
+                    'accrued' => round((float) $b['accrued'] + (float) ($b['opening'] ?? 0), 2), 'used' => round((float) $b['used'], 2), 'forfeited' => round((float) ($b['forfeited'] ?? 0), 2), 'balance' => round((float) $b['balance'], 2)];
+            })->all();
+
+        return $this->table($request, 'leave-balances', ['employee_number', 'employee', 'department', 'hire_date', 'accrued', 'used', 'forfeited', 'balance'], $rows, ['search' => $search]);
+    }
+
+    /** Advances and salaries paid early that are still owed. */
+    public function loans(Request $request)
+    {
+        $rows = EmployeeLoan::with('employee:id,name,employee_number')->where('status', 'active')->orderBy('date')->limit(2000)->get()
+            ->map(fn ($l) => ['employee_number' => $l->employee?->employee_number, 'employee' => $l->employee?->name, 'kind' => $l->kind ?: 'loan', 'date' => $l->date?->toDateString(), 'amount' => round((float) $l->amount, 2),
+                'repaid' => round((float) $l->repaid, 2), 'remaining' => round((float) $l->amount - (float) $l->repaid, 2), 'installment' => round((float) $l->monthly_installment, 2)])->all();
+
+        return $this->table($request, 'loans', ['employee_number', 'employee', 'kind', 'date', 'amount', 'repaid', 'remaining', 'installment'], $rows, []);
+    }
+
+    /** A month of attendance per employee: days present and absent, hours worked, lateness and overtime. */
+    public function attendance(Request $request)
+    {
+        $month = $this->month($request);
+        $rows = AttendanceRecord::query()->join('employees', 'employees.id', '=', 'attendance_records.employee_id')
+            ->whereBetween('attendance_records.date', [$month->toDateString(), $month->copy()->endOfMonth()->toDateString()])
+            ->groupBy('employees.id', 'employees.employee_number', 'employees.name')->orderBy('employees.name')->limit(5000)
+            ->get([
+                'employees.employee_number as employee_number', 'employees.name as employee',
+                DB::raw("SUM(CASE WHEN attendance_records.status = 'absent' THEN 0 ELSE 1 END) as present"), DB::raw("SUM(CASE WHEN attendance_records.status = 'absent' THEN 1 ELSE 0 END) as absent"),
+                DB::raw('SUM(attendance_records.worked_minutes) as worked'), DB::raw('SUM(attendance_records.late_minutes) as late'), DB::raw('SUM(attendance_records.overtime_minutes) as overtime'),
+            ])
+            ->map(fn ($r) => ['employee_number' => $r->employee_number, 'employee' => $r->employee, 'present' => (int) $r->present, 'absent' => (int) $r->absent,
+                'worked_hours' => round((int) $r->worked / 60, 2), 'late_minutes' => (int) $r->late, 'overtime_hours' => round((int) $r->overtime / 60, 2)])->all();
+
+        return $this->table($request, 'attendance', ['employee_number', 'employee', 'present', 'absent', 'worked_hours', 'late_minutes', 'overtime_hours'], $rows, ['month' => $month->format('Y-m')]);
+    }
+
+    /** One page for the plain tabular reports, and their CSV. */
+    protected function table(Request $request, string $report, array $columns, array $rows, array $filters)
+    {
+        if ($request->query('export') === 'csv') {
+            abort_unless($request->user()->can('hr.reports.export'), 403);
+
+            return $this->csv("hr-{$report}-".today()->toDateString().'.csv', $columns, array_map(fn ($r) => array_map(fn ($c) => $r[$c] ?? '', $columns), $rows));
+        }
+
+        return Inertia::render('HR/Reports/Table', ['report' => $report, 'columns' => $columns, 'rows' => $rows, 'filters' => (object) $filters]);
     }
 
     protected function month(Request $request): Carbon

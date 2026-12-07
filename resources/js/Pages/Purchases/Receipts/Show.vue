@@ -6,8 +6,9 @@ import PageHeader from '@/Components/UI/PageHeader.vue';
 import StatusBadge from '@/Components/Documents/StatusBadge.vue';
 import { money, date, qty } from '@/utils/format';
 
-defineProps({ receipt: Object });
-const printPage = () => window.print();
+const props = defineProps({ receipt: Object, inspections: Array });
+const inspectionOf = (itemId) => (props.inspections || []).find((x) => x.source_id === itemId);
+const printPage = () => window.open(route('documents.pdf', { type: 'goods_receipt', id: props.receipt.id }), '_blank');
 </script>
 
 <template>
@@ -31,17 +32,19 @@ const printPage = () => window.print();
         </div>
         <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <table class="w-full text-xs">
-                <thead class="bg-slate-50 text-slate-500"><tr><th class="text-start px-3 py-2">{{ $t('p_receipts_show.item') }}</th><th class="px-3 py-2">{{ $t('p_receipts_show.quantity') }}</th><th class="px-3 py-2">{{ $t('p_receipts_show.invoiced') }}</th><th class="px-3 py-2">{{ $t('p_receipts_show.batch') }}</th><th class="px-3 py-2 text-end">{{ $t('p_receipts_show.cost') }}</th></tr></thead>
+                <thead class="bg-slate-50 text-slate-500"><tr><th class="text-start px-3 py-2">{{ $t('p_receipts_show.item') }}</th><th class="px-3 py-2">{{ $t('p_receipts_show.quantity') }}</th><th class="px-3 py-2">{{ $t('p_receipts_show.invoiced') }}</th><th class="px-3 py-2">{{ $t('p_receipts_show.returned') }}</th><th class="px-3 py-2 print:hidden">{{ $t('p_receipts_show.quality') }}</th><th class="px-3 py-2">{{ $t('p_receipts_show.batch') }}</th><th class="px-3 py-2 text-end">{{ $t('p_receipts_show.cost') }}</th></tr></thead>
                 <tbody>
                     <tr v-for="i in receipt.items" :key="i.id" class="border-t border-slate-100">
                         <td class="px-3 py-2">{{ i.item_name }}</td>
                         <td class="px-3 py-2 text-center font-mono">{{ qty(i.quantity) }}</td>
                         <td class="px-3 py-2 text-center font-mono">{{ qty(i.invoiced_quantity) }}</td>
+                        <td class="px-3 py-2 text-center font-mono" :class="Number(i.returned_quantity) > 0 ? 'text-rose-600 font-bold' : ''">{{ qty(i.returned_quantity) }}</td>
+                        <td class="px-3 py-2 text-center print:hidden"><Link v-if="inspectionOf(i.id) && $can('manufacturing.quality.view')" :href="route('manufacturing.inspections.show', inspectionOf(i.id).id)" class="font-bold" :class="{ pending: 'text-amber-600', pass: 'text-emerald-600', partial: 'text-amber-700', fail: 'text-rose-600' }[inspectionOf(i.id).result]">{{ { pending: $t('p_receipts_show.qc_pending'), pass: $t('p_receipts_show.qc_pass'), partial: $t('p_receipts_show.qc_partial'), fail: $t('p_receipts_show.qc_fail') }[inspectionOf(i.id).result] }}</Link><span v-else>—</span></td>
                         <td class="px-3 py-2 text-center font-mono">{{ i.batch_number || '—' }} <span v-if="i.expiry_date" class="text-slate-400">{{ date(i.expiry_date) }}</span></td>
                         <td class="px-3 py-2 text-end font-mono">{{ money(i.unit_cost) }}</td>
                     </tr>
                 </tbody>
-                <tfoot class="bg-slate-50 font-bold"><tr><td colspan="4" class="px-3 py-2 text-end">{{ $t('p_receipts_show.value') }}</td><td class="px-3 py-2 text-end font-mono">{{ money(receipt.total_value) }}</td></tr></tfoot>
+                <tfoot class="bg-slate-50 font-bold"><tr><td colspan="6" class="px-3 py-2 text-end">{{ $t('p_receipts_show.value') }}</td><td class="px-3 py-2 text-end font-mono">{{ money(receipt.total_value) }}</td></tr></tfoot>
             </table>
         </div>
     </AppLayout>

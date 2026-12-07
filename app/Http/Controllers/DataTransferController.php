@@ -27,6 +27,7 @@ use App\Models\Unit;
 use App\Models\Warehouse;
 use App\Rules\TaxNumber;
 use App\Services\Accounting\AccountMap;
+use App\Services\Accounting\ChartPolicy;
 use App\Services\Accounting\DepreciationService;
 use App\Services\Accounting\DocumentPoster;
 use App\Services\Accounting\ExchangeRates;
@@ -997,6 +998,11 @@ class DataTransferController extends Controller
             $parent = $parentCode ? ($accounts->get($parentCode) ?? $planned[$parentCode] ?? null) : null;
             if ($parentCode && ! $parent) {
                 $errors[] = "سطر {$line}: الحساب الأب {$parentCode} غير موجود.";
+
+                continue;
+            }
+            if ($parent instanceof Account && ($problem = app(ChartPolicy::class)->childProblem($parent))) {
+                $errors[] = "سطر {$line}: {$problem}";
 
                 continue;
             }

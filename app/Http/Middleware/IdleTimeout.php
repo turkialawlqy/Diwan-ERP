@@ -16,7 +16,7 @@ use Symfony\Component\HttpFoundation\Response;
 class IdleTimeout
 {
     /** Requests the page makes by itself (not the user). */
-    protected const PASSIVE = ['system.update.status', 'session.idle-status'];
+    protected const PASSIVE = ['system.update.status', 'session.idle-status', 'manufacturing.mrp.status'];
 
     public const DEFAULT_MINUTES = 30;
 

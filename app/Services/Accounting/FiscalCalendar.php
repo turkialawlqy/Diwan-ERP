@@ -5,6 +5,7 @@ namespace App\Services\Accounting;
 use App\Models\CompanySetting;
 use App\Models\FiscalPeriod;
 use App\Models\FiscalYear;
+use App\Models\FiscalYearClosing;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 
@@ -18,11 +19,18 @@ class FiscalCalendar
      * Date for undoing a document: its own date while that period is open, otherwise
      * today (the same rule PostingService::reverse applies to the journal entry).
      */
-    public function reversalDate(CarbonInterface|string|null $date, int $companyId): string
+    public function reversalDate(CarbonInterface|string|null $date, int $companyId, ?int $branchId = null): string
     {
-        return $date && $this->periodFor($date, $companyId)->isOpen()
+        return $date && $this->periodFor($date, $companyId)->isOpen() && ! $this->branchClosed($date, $companyId, $branchId)
             ? Carbon::parse($date)->toDateString()
             : now()->toDateString();
+    }
+
+    /** Whether the branch was closed for the fiscal year of the date (its closing entry exists) while the year's periods may still be open. */
+    public function branchClosed(CarbonInterface|string $date, int $companyId, ?int $branchId): bool
+    {
+        return $branchId !== null && FiscalYearClosing::withoutGlobalScopes()->where('company_id', $companyId)
+            ->where('fiscal_year_id', $this->periodFor($date, $companyId)->fiscal_year_id)->where('branch_id', $branchId)->exists();
     }
 
     /**
@@ -43,7 +51,20 @@ class FiscalCalendar
             return $period;
         }
 
-        $this->createYear($this->yearStartFor($date, $companyId), $companyId);
+        // The automatic year fills the gap between the years around it: a year entered by hand
+        // (one that does not start in the company's usual month) is never overlapped.
+        $start = $this->yearStartFor($date, $companyId);
+        $end = $start->copy()->addYear()->subDay();
+        $years = FiscalYear::withoutGlobalScopes()->where('company_id', $companyId);
+        $before = (clone $years)->whereDate('end_date', '<', $date->toDateString())->max('end_date');
+        $after = (clone $years)->whereDate('start_date', '>', $date->toDateString())->min('start_date');
+        if ($before && Carbon::parse($before)->gte($start)) {
+            $start = Carbon::parse($before)->addDay()->startOfDay();
+        }
+        if ($after && Carbon::parse($after)->lte($end)) {
+            $end = Carbon::parse($after)->subDay()->startOfDay();
+        }
+        $this->createYear($start, $companyId, null, $end);
 
         return FiscalPeriod::withoutGlobalScopes()
             ->where('company_id', $companyId)
@@ -51,6 +72,12 @@ class FiscalCalendar
             ->where('start_date', '<=', $date->toDateString().' 23:59:59')
             ->where('end_date', '>=', $date->toDateString())
             ->firstOrFail();
+    }
+
+    /** A document of that date sits in a closed period, or on a branch closed for its year: it is corrected by a new document. */
+    public function closedFor(CarbonInterface|string $date, int $companyId, ?int $branchId = null): bool
+    {
+        return ! $this->periodFor($date, $companyId)->isOpen() || $this->branchClosed($date, $companyId, $branchId);
     }
 
     /**

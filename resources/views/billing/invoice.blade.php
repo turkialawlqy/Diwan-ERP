@@ -14,8 +14,7 @@
         .grid { display: flex; gap: 16px; justify-content: space-between; flex-wrap: wrap; margin-top: 16px; font-size: 13px; }
         .box { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; flex: 1; min-width: 220px; }
         .total td { font-weight: bold; background: #eef2ff; }
-        .actions { text-align: center; margin: 16px; } button { padding: 8px 20px; border-radius: 8px; border: 0; background: #4f46e5; color: #fff; cursor: pointer; }
-        @media print { .actions { display: none; } body { background: #fff; } .page { border: 0; margin: 0; } }
+        .actions { text-align: center; margin: 16px; } .button { display: inline-block; padding: 8px 20px; border-radius: 8px; background: #4f46e5; color: #fff; text-decoration: none; font-size: 13px; }
     </style>
 </head>
 <body>
@@ -74,6 +73,8 @@
         @endif
     </div>
 </div>
-<div class="actions"><button onclick="window.print()">طباعة / حفظ PDF</button></div>
+@unless ($pdf ?? false)
+    <div class="actions"><a class="button" href="{{ request()->fullUrlWithQuery(['pdf' => 1]) }}" target="_blank" rel="noopener">طباعة / حفظ PDF</a></div>
+@endunless
 </body>
 </html>

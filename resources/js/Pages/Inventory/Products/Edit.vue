@@ -13,7 +13,7 @@ const p = props.product;
 const form = useForm({
     name_ar: p.name_ar, name_en: p.name_en || '', category_id: p.category_id || '', cost_center_id: p.cost_center_id || '', unit_id: p.unit_id || '', sku: p.sku || '', barcode: p.barcode || '',
     description: p.description || '', purchase_price: p.purchase_price, selling_price: p.selling_price, tax_rate: p.tax_rate, min_stock_alert: p.min_stock_alert,
-    track_inventory: !!p.track_inventory, type: p.type, tracking: p.tracking || 'none', reorder_level: p.reorder_level, reorder_quantity: p.reorder_quantity,
+    track_inventory: !!p.track_inventory, type: p.type, tracking: p.tracking || 'none', reorder_level: p.reorder_level, reorder_quantity: p.reorder_quantity, lead_time_days: p.lead_time_days ?? 0, costing_method: p.costing_method || 'actual', standard_cost: p.standard_cost ?? 0,
     vat_category: p.vat_category || 'S', vat_exemption_code: p.vat_exemption_code || '',
 });
 useUnsavedGuard(form);
@@ -41,6 +41,9 @@ const inp = 'w-full rounded-xl border-slate-200 text-xs';
                 <Field :label="$t('i_products_edit.low_quantity_alert')"><input v-model.number="form.min_stock_alert" type="text" inputmode="decimal" data-num :class="inp" /></Field>
                 <Field :label="$t('i_products_edit.reorder_level')"><input v-model.number="form.reorder_level" type="text" inputmode="decimal" data-num :class="inp" /></Field>
                 <Field :label="$t('i_products_edit.reorder_quantity')"><input v-model.number="form.reorder_quantity" type="text" inputmode="decimal" data-num :class="inp" /></Field>
+                <Field :label="$t('i_products_edit.lead_time_days')"><input v-model.number="form.lead_time_days" type="text" inputmode="decimal" data-num :class="inp" /></Field>
+                <Field :label="$t('i_products_edit.production_costing')"><select v-model="form.costing_method" :class="inp"><option value="actual">{{ $t('i_products_edit.actual_cost') }}</option><option value="standard">{{ $t('i_products_edit.standard_cost') }}</option></select></Field>
+                <Field v-if="form.costing_method === 'standard'" :label="$t('i_products_edit.standard_unit_cost')" :error="form.errors.standard_cost"><input v-model.number="form.standard_cost" type="text" inputmode="decimal" data-num :class="inp" /></Field>
                 <label class="flex items-center gap-2 pt-5"><input v-model="form.track_inventory" type="checkbox" class="rounded" /> {{ $t('i_products_edit.track_inventory') }}</label>
             </div>
             <Field :label="$t('i_products_edit.item_image_shown_at_the_cashier')"><ProductImageField :product-id="product.id" :current="imageUrl" /></Field>

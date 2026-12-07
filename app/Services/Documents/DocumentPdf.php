@@ -16,7 +16,8 @@ use App\Models\PrintTemplate;
 use App\Models\ProgressBilling;
 use App\Models\Quotation;
 use App\Models\ZatcaDocument;
-use App\Services\Sales\CustomerStatement;
+use App\Services\Reports\PrintedReports;
+use App\Services\Reports\ReportExporter;
 use App\Services\Tax\TaxProfile;
 use App\Services\TenantManager;
 use App\Support\CurrencyNames;
@@ -86,16 +87,11 @@ class DocumentPdf
     /** @return array{content: string, filename: string} */
     public function statement(Customer $customer, ?Carbon $from = null, ?Carbon $to = null): array
     {
-        $statement = app(CustomerStatement::class)->build($customer, $from, $to);
-        $data = $this->common($customer->company_id) + [
-            'title' => 'كشف حساب عميل',
-            'customer' => $this->party($customer),
-            'from' => $from?->toDateString(),
-            'to' => ($to ?? now())->toDateString(),
-        ] + $statement;
+        // The statement is a report of the catalog: it prints through its design in the template designer, for the period asked.
+        $table = app(PrintedReports::class)->customerStatementTable($customer, $from, $to);
 
         return [
-            'content' => $this->renderer->render('pdf.statement', $data, [], 'كشف حساب '.$customer->name),
+            'content' => app(ReportExporter::class)->pdf($table, 'customer-statement'),
             'filename' => $this->filename('statement-'.($customer->code ?: $customer->id)),
         ];
     }

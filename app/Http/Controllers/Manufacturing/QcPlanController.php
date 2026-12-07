@@ -12,9 +12,9 @@ use Inertia\Response;
 
 class QcPlanController extends Controller
 {
-    public function index(): Response
+    public function index(Request $request): Response
     {
-        return Inertia::render('Manufacturing/Quality/Plans/Index', ['plans' => QcPlan::with('product:id,name_ar')->orderBy('name')->get()]);
+        return Inertia::render('Manufacturing/Quality/Plans/Index', ['plans' => QcPlan::with('product:id,name_ar')->orderBy('name')->orderBy('id')->paginate($this->perPage($request, 50))->withQueryString()]);
     }
 
     public function create(): Response

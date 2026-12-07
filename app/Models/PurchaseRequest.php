@@ -13,7 +13,7 @@ class PurchaseRequest extends Model
 {
     use Auditable, BelongsToCompany, BranchScoped;
 
-    protected $fillable = ['company_id', 'branch_id', 'request_number', 'request_date', 'required_date', 'status', 'notes', 'requested_by', 'approved_by', 'approved_at'];
+    protected $fillable = ['company_id', 'branch_id', 'request_number', 'request_date', 'required_date', 'status', 'notes', 'requested_by', 'approved_by', 'approved_at', 'project_id'];
 
     protected $casts = ['request_date' => 'date', 'required_date' => 'date', 'approved_at' => 'datetime'];
 

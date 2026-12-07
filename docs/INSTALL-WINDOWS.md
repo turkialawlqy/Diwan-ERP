@@ -146,11 +146,17 @@
 | `Shortcut not created` أو `shortcut(s) could not be created` | النظام مثبت ويعمل: افتحه من `http://localhost:8000`. التفاصيل في `C:\Diwan\logs\install.log`، وإعادة تشغيل `Diwan-Setup.bat` تعيد محاولة إنشاء الاختصارات. |
 | `PHP extension missing` أو `Could not install Visual C++` | أعد تشغيل الجهاز، ثم شغّل `Diwan-Setup.bat` مرة أخرى. |
 | برنامج مكافحة الفيروسات حذف ملفاً أو منعه | أضف المجلد `C:\Diwan` إلى الاستثناءات في برنامج الحماية، ثم أعد التثبيت. |
-| `Diwan did not answer on port 8000` | شغّل «Restart Diwan». إن استمرت المشكلة، أرسل الملف `C:\Diwan\logs\web.log` لطلب المساعدة. |
+| `Port 8000 ... is now used by another program: ...` | برنامج آخر أخذ منفذ النظام، والرسالة تذكر اسمه ورقمه (PID) ومساره. أغلق ذلك البرنامج أو أوقف خدمته، ثم أعد تشغيل `Diwan-Setup.bat`. في التثبيت الأول يختار المثبت منفذا آخر وحده ويخبرك به. |
+| `Diwan did not answer` أو `The web server (caddy.exe) is not running` أو `No PHP worker (php-cgi.exe) is running` | الرسالة تذكر السبب (منفذ مأخوذ، خادم الويب أو PHP لم يعمل، أو خطأ من النظام نفسه) وتعرض آخر سطور `web.log` و`laravel.log`. أضف `C:\Diwan` إلى استثناءات برنامج الحماية إن ذُكر، ثم أعد تشغيل `Diwan-Setup.bat` أو «Restart Diwan». |
+| `PHP does not run on this computer` | المثبت أعاد تنزيل PHP وحده ولم ينجح: غالبا برنامج حماية يمنع ملفات `C:\Diwan\bin\php`. أضف المجلد إلى الاستثناءات ثم أعد التشغيل. |
+| `The database service DiwanDB did not start` | آخر رسائل قاعدة البيانات تظهر في النافذة. بياناتك في `C:\Diwan\data` لا تُمس؛ أعد تشغيل الجهاز ثم `Diwan-Setup.bat`. |
+| `The Windows service "Task Scheduler" is not running` | شغّل خدمة Task Scheduler من `services.msc` ثم أعد التثبيت. |
 | أجهزة المكتب لا تفتح العنوان | 1. تأكد أن الجهاز الآخر على **نفس الراوتر**. 2. اجعل الشبكة **خاصة**: الإعدادات ← الشبكة والإنترنت ← Wi-Fi أو Ethernet ← اختر الشبكة ← نوع ملف تعريف الشبكة: **خاص** (Private). 3. استخدم العنوان الظاهر في إعدادات النظام، فقد يتغير بعد إعادة تشغيل الراوتر. |
 | النظام لا يفتح بعد إعادة تشغيل الجهاز | انتظر دقيقة بعد التشغيل، ثم جرّب. إن لم يعمل، شغّل «Restart Diwan». |
 | نسيت كلمة مرور المدير | من صفحة الدخول اضغط «نسيت كلمة المرور» إن كان البريد مضبوطاً. أو اطلب من مستخدم مدير آخر تغييرها من **الإعدادات ← المستخدمين**. |
 
-لأي مشكلة أخرى: صوّر النافذة، أو أرفق الملف `C:\Diwan\logs\install.log`، وافتح طلباً في [صفحة المشروع](https://github.com/turkialawlqy/Diwan-ERP/issues).
+عند أي فشل يكتب المثبت ملفا قصيرا `C:\Diwan\logs\install-error.txt` فيه الخطوة التي توقف عندها والسبب (بلا أي كلمة مرور). ملفات كلمات المرور (`secrets.txt` و`diwan.json` و`.env`) يقرؤها مديرو الجهاز فقط.
+
+لأي مشكلة أخرى: صوّر النافذة، أو أرفق الملفين `C:\Diwan\logs\install-error.txt` و`C:\Diwan\logs\install.log`، وافتح طلباً في [صفحة المشروع](https://github.com/turkialawlqy/Diwan-ERP/issues).
 
 > **ملاحظة لمن ثبّت سابقاً على MAMP أو Laragon:** الطريقة القديمة موثقة في [WINDOWS-LOCAL.md](WINDOWS-LOCAL.md). الطريقة في هذا الدليل أبسط ولا تحتاج أي برنامج مسبق.

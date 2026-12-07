@@ -19,6 +19,7 @@ class TrialBalanceController extends Controller
             'end_date' => 'nullable|date|after_or_equal:start_date',
             'level' => 'nullable|integer|min:1|max:10',
             'show_zero' => 'nullable|boolean',
+            'before_closing' => 'nullable|boolean',
             'cost_center_id' => 'nullable|tenant_exists:cost_centers,id',
         ]);
 
@@ -31,6 +32,7 @@ class TrialBalanceController extends Controller
             ! ($filters['show_zero'] ?? false),
             $filters['level'] ?? null,
             $filters['cost_center_id'] ?? null,
+            (bool) ($filters['before_closing'] ?? false),
         );
 
         return Inertia::render('Accounting/TrialBalance/Index', [

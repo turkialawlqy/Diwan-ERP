@@ -6,7 +6,6 @@ use App\Traits\Auditable;
 use App\Traits\BelongsToCompany;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Cache;
 
 class CompanySetting extends Model
 {
@@ -22,7 +21,7 @@ class CompanySetting extends Model
 
     protected static function booted(): void
     {
-        $flush = fn (CompanySetting $setting) => Cache::forget(Company::settingsCacheKey((int) $setting->company_id));
+        $flush = fn (CompanySetting $setting) => Company::forgetSettings((int) $setting->company_id);
 
         static::saved($flush);
         static::deleted($flush);

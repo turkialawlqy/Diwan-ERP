@@ -26,13 +26,24 @@ class RunAccountingSchedules extends Command
         }
 
         $month = $this->option('month')
-            ? Carbon::createFromFormat('Y-m', $this->option('month'))->endOfMonth()
+            ? Carbon::createFromFormat('!Y-m', $this->option('month'))->endOfMonth()
             : now()->subMonthNoOverflow()->endOfMonth();
 
         Company::query()->where('status', '!=', 'suspended')->each(function (Company $company) use ($tenantManager, $depreciation, $month) {
-            $result = $tenantManager->runAs($company, fn () => $depreciation->run($month));
+            // One company that fails does not stop the companies after it.
+            try {
+                $result = $tenantManager->runAs($company, fn () => $depreciation->run($month));
+            } catch (\Throwable $e) {
+                report($e);
+                $this->error("{$company->name}: {$e->getMessage()}");
+
+                return;
+            }
             if ($result['assets']) {
                 $this->line("{$company->name}: {$result['assets']} assets, {$result['amount']}");
+            }
+            foreach ($result['failed'] as $failure) {
+                $this->error("{$company->name}: {$failure['asset']} — {$failure['error']}");
             }
         });
 

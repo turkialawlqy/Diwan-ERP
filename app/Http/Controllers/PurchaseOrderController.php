@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\BankAccount;
 use App\Models\GoodsReceipt;
+use App\Models\Project;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
 use App\Models\SupplierPayment;
@@ -169,6 +170,8 @@ class PurchaseOrderController extends Controller
                 'company_id' => $companyId,
                 'supplier_id' => $order->supplier_id,
                 'purchase_order_id' => $order->id,
+                'project_id' => $order->project_id,
+                'cost_center_id' => $order->project_id ? Project::withoutGlobalScope('branch')->whereKey($order->project_id)->value('cost_center_id') : null,
                 'branch_id' => $order->branch_id,
                 'warehouse_id' => $order->warehouse_id ?? Warehouse::first()?->id,
                 'invoice_number' => $this->nextNumber('purchase_invoice'),
@@ -258,6 +261,7 @@ class PurchaseOrderController extends Controller
     {
         return Inertia::render('Purchases/Orders/Form', [
             'order' => null,
+            'projects' => $this->openProjects(),
             'warehouses' => Warehouse::where('is_active', true)->get(['id', 'name_ar']),
             'suggestedNumber' => $this->peekNumber('purchase_order'),
             ...BranchOptions::forUser(),
@@ -275,6 +279,7 @@ class PurchaseOrderController extends Controller
     public function show(PurchaseOrder $order)
     {
         $order->load(['supplier', 'warehouse:id,name_ar', 'items', 'creator:id,name', 'approver:id,name']);
+        $order->setAttribute('project', $order->project_id ? Project::whereKey($order->project_id)->first(['id', 'code', 'name']) : null);
 
         return Inertia::render('Purchases/Orders/Show', [
             'order' => $order,
@@ -293,6 +298,7 @@ class PurchaseOrderController extends Controller
 
         return Inertia::render('Purchases/Orders/Form', [
             'order' => $order->load(['items', 'supplier:id,name']),
+            'projects' => $this->openProjects($order->project_id),
             'warehouses' => Warehouse::where('is_active', true)->get(['id', 'name_ar']),
             'suggestedNumber' => $order->order_number,
             ...BranchOptions::forUser(),
@@ -343,12 +349,19 @@ class PurchaseOrderController extends Controller
         return redirect()->route('purchases.orders.index')->with('success', 'نُقل أمر الشراء إلى سلة المحذوفات (يُحفظ '.RecycleBin::RETENTION_DAYS.' يومًا)');
     }
 
+    /** Projects an order can be raised for: the running ones (and the one already on the order). */
+    protected function openProjects(?int $current = null)
+    {
+        return Project::where(fn ($q) => $q->whereNotIn('status', ['closed'])->when($current, fn ($q) => $q->orWhere('id', $current)))->orderBy('code')->get(['id', 'code', 'name']);
+    }
+
     protected function validateOrder(Request $request): array
     {
         $validated = $request->validate([
             'supplier_id' => 'required|tenant_exists:suppliers,id',
             'branch_id' => ['nullable', 'tenant_exists:branches,id', new AllowedBranch],
             'warehouse_id' => 'nullable|tenant_exists:warehouses,id',
+            'project_id' => 'nullable|tenant_exists:projects,id',
             'order_date' => 'required|date',
             'expected_delivery_date' => 'nullable|date',
             'notes' => 'nullable|string|max:2000',

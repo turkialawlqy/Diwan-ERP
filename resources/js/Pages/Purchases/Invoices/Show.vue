@@ -30,7 +30,7 @@ const removeInvoice = () => {
 };
 
 const printInvoice = () => {
-    window.print();
+    window.open(route('documents.pdf', { type: 'purchase_invoice', id: props.invoice.id }), '_blank');
 };
 
 const formatCurrency = (val) => {

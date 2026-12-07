@@ -137,6 +137,9 @@ class ProductController extends Controller
             'tracking' => 'nullable|in:none,batch,serial',
             'reorder_level' => 'nullable|numeric|min:0',
             'reorder_quantity' => 'nullable|numeric|min:0',
+            'lead_time_days' => 'nullable|integer|min:0|max:3650',
+            'costing_method' => 'nullable|in:actual,standard',
+            'standard_cost' => 'nullable|numeric|min:0',
             'batch_number' => 'nullable|string|max:100',
             'expiry_date' => 'nullable|date',
             'serials' => 'nullable|array',
@@ -172,6 +175,7 @@ class ProductController extends Controller
                 'tracking' => $validated['tracking'] ?? 'none',
                 'reorder_level' => $validated['reorder_level'] ?? null,
                 'reorder_quantity' => $validated['reorder_quantity'] ?? null,
+                'lead_time_days' => (int) ($validated['lead_time_days'] ?? 0),
                 'average_cost' => $purchasePrice,
                 'type' => $productType,
                 'is_active' => true,
@@ -265,6 +269,9 @@ class ProductController extends Controller
             'tracking' => 'nullable|in:none,batch,serial',
             'reorder_level' => 'nullable|numeric|min:0',
             'reorder_quantity' => 'nullable|numeric|min:0',
+            'lead_time_days' => 'nullable|integer|min:0|max:3650',
+            'costing_method' => 'nullable|in:actual,standard',
+            'standard_cost' => 'nullable|numeric|min:0',
             'vat_category' => 'nullable|in:S,Z,E,O',
             'vat_exemption_code' => ['nullable', 'string', function ($attribute, $value, $fail) use ($request) {
                 if (! isset(config('zatca.exemption_reasons')[$request->input('vat_category', 'S')][$value])) {
@@ -281,6 +288,15 @@ class ProductController extends Controller
         }
 
         unset($validated['image']); // changed from its own field (uploadImage / deleteImage)
+        if (array_key_exists('lead_time_days', $validated)) {
+            $validated['lead_time_days'] = (int) $validated['lead_time_days'];
+        }
+        // Not sent, or emptied: the columns keep a value (never null).
+        foreach (['costing_method' => 'actual', 'standard_cost' => 0] as $field => $empty) {
+            if (array_key_exists($field, $validated) && $validated[$field] === null) {
+                $validated[$field] = $empty;
+            }
+        }
         $product->update($validated);
 
         return redirect()->route('inventory.products.index')->with('success', 'تم تحديث بيانات المنتج بنجاح');

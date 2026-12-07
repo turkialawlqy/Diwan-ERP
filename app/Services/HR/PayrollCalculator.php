@@ -19,18 +19,90 @@ use Illuminate\Support\Carbon;
  *  - 30-day salary month; joiners / leavers prorated by days in service;
  *  - absence and unpaid leave deducted at the daily wage;
  *  - sick leave paid in tiers (full / 75% / unpaid) across the year;
- *  - overtime = hours x (hourly wage + 50% of hourly basic);
+ *  - overtime = hours x (hourly wage + 50% of hourly basic, or + a sum per hour), or hours x a fixed hourly rate (company policy);
  *  - GOSI on basic + housing (+ flagged allowances), within the legal bounds;
  *  - loan / penalty deductions capped at half of the wage.
  */
 class PayrollCalculator
 {
+    /** What the month's calculation reads, loaded once for many employees: [period => 'Y-m', employee id => rows]. */
+    protected array $loaded = ['period' => null, 'rows' => []];
+
+    /** Saudi insurance applies or not, per branch. */
+    protected array $gosiBranches = [];
+
     public function __construct(protected LeaveService $leaves) {}
+
+    /**
+     * Read in a few queries everything calculate() needs for these employees (pay items, salary changes, leave,
+     * attendance, adjustments, loans), instead of some fifteen queries for each of them.
+     *
+     * @param  iterable<Employee>  $employees
+     */
+    public function preload(iterable $employees, int $year, int $month): void
+    {
+        $from = Carbon::create($year, $month, 1)->startOfDay();
+        $to = $from->copy()->endOfMonth()->startOfDay();
+        $period = $from->format('Y-m');
+        if ($this->loaded['period'] !== $period) {
+            $this->loaded = ['period' => $period, 'rows' => []];
+        }
+        $range = [$from->toDateString(), $to->toDateString().' 23:59:59'];
+
+        foreach (collect($employees)->pluck('id')->chunk(1000) as $ids) {
+            $ids = $ids->all();
+            $rows = array_fill_keys($ids, null);
+            $by = fn ($query) => $query->get()->groupBy('employee_id');
+
+            $payItems = $by(EmployeePayItem::whereIn('employee_id', $ids)
+                ->where(fn ($q) => $q->whereNull('start_date')->orWhereDate('start_date', '<=', $to))
+                ->where(fn ($q) => $q->whereNull('end_date')->orWhereDate('end_date', '>=', $from)));
+            $changes = $by(EmployeeSalaryChange::whereIn('employee_id', $ids)->whereDate('effective_date', '>', $from)->orderBy('effective_date')->orderBy('id'));
+            // Approved leave from the start of the year (the sick tiers run across the year) to the end of the month.
+            $leaves = $by(LeaveRequest::with('type:id,pay_rule')->whereIn('employee_id', $ids)->where('status', 'approved')
+                ->whereDate('start_date', '<=', $to)->whereDate('end_date', '>=', $from->copy()->startOfYear()));
+            $absent = AttendanceRecord::whereIn('employee_id', $ids)->where('status', 'absent')->whereBetween('date', $range)->get(['employee_id', 'date'])->groupBy('employee_id');
+            $minutes = AttendanceRecord::whereIn('employee_id', $ids)->whereBetween('date', $range)
+                ->selectRaw('employee_id, SUM(late_minutes) as late, SUM(overtime_minutes) as overtime, SUM(COALESCE(overtime_approved_minutes, 0)) as approved')
+                ->groupBy('employee_id')->get()->keyBy('employee_id');
+            $adjustments = $by(EmployeeAdjustment::whereIn('employee_id', $ids)->where('year', $year)->where('month', $month));
+            $loans = $by(EmployeeLoan::whereIn('employee_id', $ids)->where('status', 'active')->whereDate('first_deduction_month', '<=', $to));
+
+            foreach ($ids as $id) {
+                $this->loaded['rows'][$id] = [
+                    'payItems' => $payItems[$id] ?? collect(),
+                    'changes' => $changes[$id] ?? collect(),
+                    'leaves' => $leaves[$id] ?? collect(),
+                    'absent' => ($absent[$id] ?? collect())->pluck('date'),
+                    'late' => (int) ($minutes[$id]->late ?? 0),
+                    'overtime' => (int) ($minutes[$id]->overtime ?? 0),
+                    'overtime_approved' => (int) ($minutes[$id]->approved ?? 0),
+                    'adjustments' => $adjustments[$id] ?? collect(),
+                    'loans' => $loans[$id] ?? collect(),
+                ];
+            }
+        }
+    }
+
+    /** Drop what preload() read (the figures may change before the next calculation). */
+    public function forget(): void
+    {
+        $this->loaded = ['period' => null, 'rows' => []];
+    }
 
     public function calculate(Employee $employee, int $year, int $month): array
     {
         $from = Carbon::create($year, $month, 1)->startOfDay();
         $to = $from->copy()->endOfMonth()->startOfDay();
+        // One employee asked on his own (a preview, a single recalculation): read fresh.
+        $alone = $this->loaded['period'] !== $from->format('Y-m') || ! isset($this->loaded['rows'][$employee->id]);
+        if ($alone) {
+            $this->preload([$employee], $year, $month);
+        }
+        $data = $this->loaded['rows'][$employee->id];
+        if ($alone) {
+            unset($this->loaded['rows'][$employee->id]);
+        }
         $monthDays = (int) CompanyPolicy::get('hr.month_days', 30);
         $calendarDays = $from->daysInMonth;
 
@@ -41,15 +113,12 @@ class PayrollCalculator
         $daysWorked = $inService >= $calendarDays ? $monthDays : (int) round($inService * $monthDays / $calendarDays);
         $ratio = $daysWorked / $monthDays;
 
-        $payItems = EmployeePayItem::where('employee_id', $employee->id)
-            ->where(fn ($q) => $q->whereNull('start_date')->orWhereDate('start_date', '<=', $to))
-            ->where(fn ($q) => $q->whereNull('end_date')->orWhereDate('end_date', '>=', $from))->get();
+        $payItems = $data['payItems'];
         $extraAllowances = (float) $payItems->where('kind', 'allowance')->sum('amount');
         $fixedDeductions = (float) $payItems->where('kind', 'deduction')->sum('amount');
 
         // Pay in effect on each day of the month (salary changes take effect on their date).
-        $changes = EmployeeSalaryChange::where('employee_id', $employee->id)->whereDate('effective_date', '>', $from)
-            ->orderBy('effective_date')->orderBy('id')->get();
+        $changes = $data['changes'];
         $payOn = function (Carbon $day) use ($employee, $changes) {
             $next = $changes->first(fn ($c) => $c->effective_date->gt($day));
             $source = $next ? $next->previous : $employee->only(EmployeeSalaryChange::FIELDS);
@@ -67,30 +136,42 @@ class PayrollCalculator
 
         // Absence (attendance) and unpaid leave. A day marked absent inside
         // approved leave is already settled by the leave's pay rule.
-        $leaveRanges = LeaveRequest::where('employee_id', $employee->id)->where('status', 'approved')
-            ->whereDate('start_date', '<=', $to)->whereDate('end_date', '>=', $from)->get(['start_date', 'end_date']);
-        $absentDays = AttendanceRecord::where('employee_id', $employee->id)->where('status', 'absent')
-            ->whereDate('date', '>=', $from)->whereDate('date', '<=', $to)->pluck('date')
+        $leaveRanges = $data['leaves'];
+        $absentDays = $data['absent']
             ->reject(fn ($date) => $leaveRanges->contains(fn ($l) => Carbon::parse($date)->betweenIncluded($l->start_date->copy()->startOfDay(), $l->end_date->copy()->startOfDay())))
             ->count();
-        $unpaidLeave = $this->leaves->daysInPeriod($employee, 'unpaid', $from, $to);
-        $sickDeductionDays = $this->sickDeductionDays($employee, $from, $to);
-        $absence = round($dailyWage * ($absentDays + $unpaidLeave + $sickDeductionDays), 2);
+        $unpaidLeave = $this->leaves->daysOf($leaveRanges, 'unpaid', $from, $to);
+        $sickDeductionDays = $this->sickDeductionDays($leaveRanges, $from, $to);
+        // Away without pay for every day in service this month: the whole month's wage, whatever the month's length
+        // (28 days of February are a full month, not 28 thirtieths of one).
+        $unpaidForWage = $inService > 0 && $unpaidLeave >= $inService ? max($unpaidLeave, $daysWorked) : $unpaidLeave;
+        $absence = round($dailyWage * ($absentDays + $unpaidForWage + $sickDeductionDays), 2);
 
         // Lateness, when the company's work regulation deducts it: minutes beyond the monthly allowance at the minute wage.
-        $lateMinutes = (int) AttendanceRecord::where('employee_id', $employee->id)->whereDate('date', '>=', $from)->whereDate('date', '<=', $to)->sum('late_minutes');
+        $lateMinutes = $data['late'];
         $lateDeducted = 0;
         if (CompanyPolicy::get('hr.late_deduction.enabled', false)) {
             $lateDeducted = max(0, $lateMinutes - (int) CompanyPolicy::get('hr.late_deduction.monthly_grace_minutes', 0));
             $absence = round($absence + $lateDeducted * $monthlyWage / ($monthDays * (float) CompanyPolicy::get('hr.hours_per_day', 8) * 60), 2);
         }
 
-        // Overtime: attendance minutes + approved overtime hours.
-        $adjustments = EmployeeAdjustment::where('employee_id', $employee->id)->where('year', $year)->where('month', $month)->get();
-        $overtimeHours = (float) $adjustments->where('type', 'overtime_hours')->sum('amount')
-            + AttendanceRecord::where('employee_id', $employee->id)->whereDate('date', '>=', $from)->whereDate('date', '<=', $to)->sum('overtime_minutes') / 60;
+        // Overtime: the hours entered on the payroll, plus the minutes read from attendance (only the approved ones
+        // when the company approves overtime before paying it).
+        $adjustments = $data['adjustments'];
+        $overtimeRule = (array) CompanyPolicy::get('hr.overtime', []);
+        $needsApproval = (bool) ($overtimeRule['requires_approval'] ?? false);
+        $overtimeHours = (float) $adjustments->where('type', 'overtime_hours')->sum('amount') + ($needsApproval ? $data['overtime_approved'] : $data['overtime']) / 60;
         $hoursPerMonth = $monthDays * (int) CompanyPolicy::get('hr.hours_per_day', 8);
-        $overtime = round($overtimeHours * ($monthlyWage / $hoursPerMonth + CompanyPolicy::get('hr.overtime_premium', 0.5) * $basic / $hoursPerMonth), 2);
+        // An hour is priced from the wage (hourly wage + the premium on the basic hourly wage), or at a fixed amount:
+        // the employee's own rate when his file has one, else the company's.
+        $overtimeMode = in_array($overtimeRule['mode'] ?? null, ['fixed', 'premium_amount'], true) ? $overtimeRule['mode'] : 'premium';
+        // The premium on top of the hourly wage: a share of the basic hourly wage, or a sum of money per hour.
+        $overtimeRate = match ($overtimeMode) {
+            'fixed' => (float) ($employee->overtime_hourly_rate ?? $overtimeRule['fixed_rate'] ?? 0),
+            'premium_amount' => $monthlyWage / $hoursPerMonth + (float) ($overtimeRule['premium_amount'] ?? 0),
+            default => $monthlyWage / $hoursPerMonth + CompanyPolicy::get('hr.overtime_premium', 0.5) * $basic / $hoursPerMonth,
+        };
+        $overtime = round($overtimeHours * $overtimeRate, 2);
 
         $bonuses = round((float) $adjustments->whereIn('type', ['bonus', 'commission'])->sum('amount'), 2);
         $penalties = round((float) $adjustments->whereIn('type', ['penalty', 'deduction'])->sum('amount') + $fixedDeductions, 2);
@@ -132,8 +213,22 @@ class PayrollCalculator
         $penalties = min($penalties, $cap);
         // Disciplinary fines are not the employer's income (Art. 72): they are held for the workers' fund.
         $disciplinary = min($disciplinary, $penalties);
-        $loanDue = $this->loanInstallments($employee, $to);
+        $loanDue = round($data['loans']->where('kind', '!=', 'salary_advance')->sum(fn ($loan) => min((float) $loan->monthly_installment, (float) $loan->amount - (float) $loan->repaid)), 2);
         $loanDeduction = round(min($loanDue, max(0, $cap - $penalties)), 2);
+        // Salary paid in advance (before a leave) is the employee's own pay received early: it comes back whole,
+        // outside the cap on deductions, up to what the month pays; ordinary loans then take what is left.
+        $advanceDue = round($data['loans']->where('kind', 'salary_advance')->sum(fn ($loan) => (float) $loan->amount - (float) $loan->repaid), 2);
+        $salaryAdvance = round(min($advanceDue, max(0, $gross - $penalties - $gosiEmployee)), 2);
+        if ($salaryAdvance > 0) {
+            $loanDeduction = round(min($loanDeduction, max(0, $gross - $penalties - $gosiEmployee - $salaryAdvance)) + $salaryAdvance, 2);
+        }
+        $loanDue = round($loanDue + $advanceDue, 2);
+
+        // The contribution is due on the registered wage even in a month with little or no pay (unpaid leave):
+        // what the month's pay cannot bear is carried by the employer, so that nobody's net pay is negative.
+        $gosiShortfall = round(max(0, $gosiEmployee - max(0, $gross - $loanDeduction - $penalties)), 2);
+        $gosiEmployee = round($gosiEmployee - $gosiShortfall, 2);
+        $gosiEmployer = round($gosiEmployer + $gosiShortfall, 2);
 
         $net = round($gross - $gosiEmployee - $loanDeduction - $penalties, 2);
 
@@ -163,8 +258,13 @@ class PayrollCalculator
                 'late_minutes' => $lateMinutes,
                 'late_deducted_minutes' => $lateDeducted,
                 'overtime_hours' => round($overtimeHours, 2),
+                'overtime_rate' => round($overtimeRate, 4),
+                'overtime_mode' => $overtimeMode,
+                'overtime_unapproved_minutes' => $needsApproval ? max(0, $data['overtime'] - $data['overtime_approved']) : 0,
                 'gosi_base' => $gosiBase,
+                'gosi_shortfall' => $gosiShortfall,
                 'loan_due' => $loanDue,
+                'salary_advance' => $salaryAdvance,
                 'deduction_cap' => $cap,
                 'penalty_excess' => $penaltyExcess,
                 'penalties' => $disciplinary,
@@ -180,7 +280,7 @@ class PayrollCalculator
     public function gosi(Employee $employee, float $wage, float $ratio, Carbon $periodEnd): array
     {
         // GOSI exists only in Saudi Arabia: an employee of a branch in another country pays none.
-        if (! $employee->gosi_registered || ! CountryFeatures::has('gosi', TaxProfile::forBranch($employee->branch_id ?: null))) {
+        if (! $employee->gosi_registered || ! ($this->gosiBranches[(int) $employee->branch_id] ??= CountryFeatures::has('gosi', TaxProfile::forBranch($employee->branch_id ?: null)))) {
             return [0.0, 0.0, 0.0];
         }
 
@@ -214,11 +314,11 @@ class PayrollCalculator
      * Sick days in this month paid at a reduced rate, expressed as days of
      * deduction (the 75% tier counts as a quarter day each).
      */
-    protected function sickDeductionDays(Employee $employee, Carbon $from, Carbon $to): float
+    protected function sickDeductionDays($leaves, Carbon $from, Carbon $to): float
     {
         $yearStart = $from->copy()->startOfYear();
-        $before = $this->leaves->daysInPeriod($employee, 'sick_tiers', $yearStart, $from->copy()->subDay());
-        $now = $this->leaves->daysInPeriod($employee, 'sick_tiers', $from, $to);
+        $before = $this->leaves->daysOf($leaves, 'sick_tiers', $yearStart, $from->copy()->subDay());
+        $now = $this->leaves->daysOf($leaves, 'sick_tiers', $from, $to);
         if ($now <= 0) {
             return 0.0;
         }
@@ -236,12 +336,5 @@ class PayrollCalculator
         }
 
         return $deduction + $remaining; // beyond the last tier: unpaid
-    }
-
-    protected function loanInstallments(Employee $employee, Carbon $periodEnd): float
-    {
-        return round(EmployeeLoan::where('employee_id', $employee->id)->where('status', 'active')
-            ->whereDate('first_deduction_month', '<=', $periodEnd)->get()
-            ->sum(fn ($loan) => min((float) $loan->monthly_installment, (float) $loan->amount - (float) $loan->repaid)), 2);
     }
 }

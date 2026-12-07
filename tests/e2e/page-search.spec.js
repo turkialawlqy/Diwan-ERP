@@ -114,8 +114,8 @@ test('pages: no made-up result; Enter then searches the records, which work as b
     await page.goto('/dashboard', { waitUntil: 'networkidle' });
     await openPages(page);
 
-    // T06: no supplier groups page in Diwan: no result, no link.
-    await searchPages(page, 'مجموعات الموردين');
+    // T06: no agent groups page in Diwan: no result, no link.
+    await searchPages(page, 'مجموعات الوكلاء');
     await expect(palette(page).locator('[data-search-pages-empty]')).toBeVisible();
     await expect(rows(page)).toHaveCount(0);
     await expect(palette(page).locator('[data-search-pages] a')).toHaveCount(0);

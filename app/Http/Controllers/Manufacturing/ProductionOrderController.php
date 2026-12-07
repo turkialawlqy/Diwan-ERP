@@ -14,9 +14,11 @@ use App\Models\Routing;
 use App\Models\SalesOrder;
 use App\Models\Warehouse;
 use App\Models\WorkCenter;
+use App\Services\Documents\DocumentPdf;
 use App\Services\Manufacturing\ManufacturingReports;
 use App\Services\Manufacturing\ProductionService;
-use App\Services\TenantManager;
+use App\Services\Manufacturing\Tracking;
+use App\Support\ListSearch;
 use App\Support\PickerOptions;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -29,10 +31,12 @@ class ProductionOrderController extends Controller
     public function index(Request $request): Response
     {
         $filters = $request->validate(['status' => 'nullable|in:'.implode(',', ProductionOrder::STATUSES), 'search' => 'nullable|string|max:100']);
-        $orders = ProductionOrder::with('product:id,name_ar,sku')
-            ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
-            ->when($filters['search'] ?? null, fn ($q, $v) => $q->where(fn ($q) => $q->where('order_number', 'like', "%{$v}%")->orWhereHas('product', fn ($p) => $p->where('name_ar', 'like', "%{$v}%"))))
-            ->orderByDesc('id')->paginate($this->perPage($request, 15))->withQueryString();
+        $orders = ListSearch::paginate(
+            ProductionOrder::with('product:id,name_ar,sku')->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))->orderByDesc('id'),
+            $filters['search'] ?? null,
+            fn ($q, $pattern) => $q->where('order_number', 'like', $pattern)->orWhereIn('product_id', ListSearch::productIds($pattern)),
+            $this->perPage($request, 15),
+        );
 
         return Inertia::render('Manufacturing/Orders/Index', [
             'orders' => $orders, 'filters' => $filters,
@@ -75,7 +79,9 @@ class ProductionOrderController extends Controller
     public function show(ProductionOrder $order, ManufacturingReports $reports): Response
     {
         $order->load(['product:id,name_ar,sku', 'bom:id,name,version', 'warehouse:id,name_ar', 'outputWarehouse:id,name_ar', 'materials.product:id,name_ar,sku,average_cost',
-            'operations.workCenter:id,code,name', 'timeLogs.workCenter:id,name', 'timeLogs.employee:id,name', 'receipts']);
+            'operations.workCenter:id,code,name', 'receipts',
+            // The latest entries: an order worked for months has thousands of them.
+            'timeLogs' => fn ($q) => $q->with(['workCenter:id,name', 'employee:id,name'])->latest('id')->limit(100)]);
 
         return Inertia::render('Manufacturing/Orders/Show', [
             'order' => $order,
@@ -87,11 +93,12 @@ class ProductionOrderController extends Controller
         ]);
     }
 
-    public function print(ProductionOrder $order): Response
+    /** The job card, printed through the company's template of that kind. */
+    public function print(ProductionOrder $order)
     {
-        $order->load(['product:id,name_ar,sku', 'warehouse:id,name_ar', 'materials.product:id,name_ar,sku', 'operations.workCenter:id,name']);
+        $pdf = app(DocumentPdf::class)->make($order);
 
-        return Inertia::render('Manufacturing/Orders/Print', ['order' => $order, 'company' => app(TenantManager::class)->getCompany()?->only(['name'])]);
+        return response($pdf['content'], 200, ['Content-Type' => 'application/pdf', 'Content-Disposition' => 'inline; filename="'.$pdf['filename'].'"', 'Cache-Control' => 'private, no-store']);
     }
 
     public function release(ProductionOrder $order)
@@ -103,9 +110,9 @@ class ProductionOrderController extends Controller
 
     public function issue(Request $request, ProductionOrder $order)
     {
-        $data = $request->validate(['material_id' => 'required|integer', 'quantity' => 'required|numeric|min:0.0001', 'date' => 'nullable|date']);
+        $data = $request->validate(['material_id' => 'required|integer', 'quantity' => 'required|numeric|min:0.0001', 'date' => 'nullable|date', 'serials' => 'nullable|string|max:5000']);
         $material = ProductionOrderMaterial::where('production_order_id', $order->id)->findOrFail($data['material_id']);
-        $cost = $this->production->issueMaterial($order, $material, (float) $data['quantity'], $data['date'] ?? null);
+        $cost = $this->production->issueMaterial($order, $material, (float) $data['quantity'], $data['date'] ?? null, Tracking::clean($data['serials'] ?? null));
 
         return back()->with('success', 'تم صرف المادة بتكلفة '.number_format($cost, 2));
     }
@@ -141,7 +148,7 @@ class ProductionOrderController extends Controller
     {
         $data = $request->validate([
             'quantity' => 'required|numeric|min:0', 'scrap_quantity' => 'nullable|numeric|min:0', 'scrap_abnormal' => 'boolean',
-            'date' => 'nullable|date', 'batch_number' => 'nullable|string|max:60', 'notes' => 'nullable|string|max:500',
+            'date' => 'nullable|date', 'batch_number' => 'nullable|string|max:60', 'serials' => 'nullable|string|max:5000', 'notes' => 'nullable|string|max:500',
         ]);
         $receipt = $this->production->receive($order, $data);
 

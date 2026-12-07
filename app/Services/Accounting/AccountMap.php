@@ -24,6 +24,7 @@ class AccountMap
         'employee_advances' => ['سلف الموظفين', 'asset'],
         'retention_receivable' => ['محتجزات لدى العملاء', 'asset'],
         'supplier_advances' => ['دفعات مقدمة للموردين', 'asset'],
+        'guarantee_margins' => ['تأمينات خطابات الضمان لدى البنوك', 'asset'],
         'inventory' => ['المخزون', 'asset'],
         'goods_in_transit' => ['بضاعة في الطريق', 'asset'],
         'wip' => ['إنتاج تحت التشغيل', 'asset'],
@@ -42,6 +43,7 @@ class AccountMap
         'wht_payable' => ['ضريبة استقطاع مستحقة للهيئة', 'liability'],
         'contract_liability' => ['التزامات عقود (فوترة زائدة على الإنجاز)', 'liability'],
         'contract_asset' => ['أصول عقود (إيراد غير مفوتر)', 'asset'],
+        'contract_loss_provision' => ['مخصص خسائر العقود المتوقعة', 'liability'],
         'accrued_expenses' => ['مصروفات مستحقة', 'liability'],
         'workers_fund' => ['صندوق جزاءات العمال', 'liability'],
         'vat_settlement' => ['ضريبة القيمة المضافة المستحقة للهيئة (التسوية)', 'liability'],
@@ -66,6 +68,7 @@ class AccountMap
         'inventory_adjustment' => ['تسويات المخزون', 'expense'],
         'project_costs' => ['تكاليف المشاريع', 'expense'],
         'subcontractor_costs' => ['تكاليف مقاولي الباطن', 'expense'],
+        'contract_loss_expense' => ['خسائر العقود المتوقعة', 'expense'],
         'salaries_expense' => ['الرواتب والأجور', 'expense'],
         'gosi_expense' => ['مصروف التأمينات', 'expense'],
         'end_of_service_expense' => ['مصروف نهاية الخدمة', 'expense'],
@@ -102,7 +105,7 @@ class AccountMap
     public const COST_CENTER_ROLES = [
         // The project's (every project gets its own).
         'contract_revenue', 'contract_asset', 'contract_liability', 'customer_advances', 'retention_receivable',
-        'supplier_advances', 'retention_payable', 'subcontractor_costs', 'project_costs',
+        'supplier_advances', 'retention_payable', 'subcontractor_costs', 'project_costs', 'contract_loss_expense', 'contract_loss_provision',
         // The equipment's.
         'rent_expense', 'maintenance_expense', 'equipment_recovery',
         // The employee's (a payroll's lines by cost center, a settlement).

@@ -54,7 +54,8 @@ export function rowsPerPage(table) {
 }
 
 export function onPage(rule, index, total) {
-    return { first: index === 0, last: index === total - 1, not_first: index > 0, not_last: index < total - 1 }[rule] ?? true;
+    // «summary» elements live on the closing page only, which the designer shows on its own.
+    return { first: index === 0, last: index === total - 1, not_first: index > 0, not_last: index < total - 1, summary: false }[rule] ?? true;
 }
 
 export function borderCss(s) {
@@ -70,4 +71,4 @@ export function fontCss(s, pageFont) {
     };
 }
 
-export const PAGE_RULES = { all: 'كل الصفحات', first: 'الأولى فقط', last: 'الأخيرة فقط', not_first: 'كل الصفحات عدا الأولى', not_last: 'كل الصفحات عدا الأخيرة' };
+export const PAGE_RULES = { all: 'كل الصفحات', first: 'الأولى فقط', last: 'الأخيرة فقط', not_first: 'كل الصفحات عدا الأولى', not_last: 'كل الصفحات عدا الأخيرة', summary: 'صفحة الملخص الختامية (بعد البنود)' };

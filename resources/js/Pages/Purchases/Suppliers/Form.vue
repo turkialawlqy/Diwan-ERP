@@ -3,8 +3,11 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard';
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/UI/PageHeader.vue';
+import SelectCreate from '@/Components/UI/SelectCreate.vue';
+import { ref } from 'vue';
 
-const props = defineProps({ supplier: { type: Object, default: null }, whtCategories: { type: Array, default: () => [] } });
+const props = defineProps({ supplier: { type: Object, default: null }, whtCategories: { type: Array, default: () => [] }, groups: { type: Array, default: () => [] } });
+const groupOptions = ref([...props.groups]);
 
 const editingSupplier = props.supplier?.id ? props.supplier : null;
 
@@ -23,6 +26,7 @@ const form = useForm({
     is_non_resident: !!props.supplier?.is_non_resident,
     wht_category: props.supplier?.wht_category || '',
     country: props.supplier?.country || '',
+    supplier_group_id: props.supplier?.supplier_group_id || '',
 });
 useUnsavedGuard(form);
 
@@ -94,6 +98,12 @@ const submitSupplier = () => (editingSupplier
                                         placeholder="vendor@company.com" 
                                         class="w-full rounded-xl border border-slate-200 px-3 py-2 focus:border-indigo-500"
                                     />
+                                </div>
+                                <div data-supplier-group>
+                                    <label class="block font-bold text-slate-700 mb-1">{{ $t('p_suppliers_form.supplier_group') }}</label>
+                                    <SelectCreate v-model="form.supplier_group_id" :options="groupOptions" entity="supplier_group" :label="(g) => g.label || `${g.code} - ${g.name}`" :placeholder="$t('p_suppliers_form.no_group')" @created="(g) => groupOptions.push(g)" />
+                                    <p v-if="editingSupplier" class="mt-1 text-[11px] text-slate-500">{{ $t('p_suppliers_form.group_hint') }}</p>
+                                    <p v-if="form.errors.supplier_group_id" class="mt-1 text-[11px] text-rose-600">{{ form.errors.supplier_group_id }}</p>
                                 </div>
                                 <div class="col-span-full border border-slate-200 rounded-xl p-3 grid sm:grid-cols-3 gap-3" data-wht-fields>
                                     <label class="inline-flex items-center gap-2 font-bold text-slate-700"><input type="checkbox" v-model="form.is_non_resident" data-non-resident /> {{ $t('p_suppliers_form.non_resident_supplier_tax_is_wit') }}</label>

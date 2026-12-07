@@ -20,7 +20,7 @@ class RecycleBinController extends Controller
                 'kind' => $label,
                 'number' => $d->{$numberColumn},
                 'party' => ($d->customer ?? $d->supplier ?? null)?->name,
-                'total' => (float) $d->total,
+                'total' => (float) ($d->total ?? $d->contract_value),
                 'deleted_at' => $d->deleted_at->toDateTimeString(),
                 'expires_at' => $d->deleted_at->copy()->addDays(RecycleBin::RETENTION_DAYS)->toDateString(),
             ]);
@@ -29,19 +29,18 @@ class RecycleBinController extends Controller
         return Inertia::render('RecycleBin/Index', ['rows' => $rows, 'days' => RecycleBin::RETENTION_DAYS]);
     }
 
-    public function restore(string $type, int $id)
+    public function restore(string $type, int $id, RecycleBin $bin)
     {
         $document = $this->find($type, $id);
-        $document->restore();
+        $bin->restore($document);
 
         return back()->with('success', 'تمت استعادة المستند');
     }
 
-    public function purge(string $type, int $id)
+    public function purge(string $type, int $id, RecycleBin $bin)
     {
         $document = $this->find($type, $id);
-        $document->items()->delete();
-        $document->forceDelete();
+        $bin->erase($document);
 
         return back()->with('success', 'تم حذف المستند نهائيًا');
     }

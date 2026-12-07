@@ -10,9 +10,9 @@ class ProductionOrderOperation extends Model
 {
     use BelongsToCompany;
 
-    protected $fillable = ['company_id', 'production_order_id', 'seq', 'name', 'work_center_id', 'planned_minutes', 'actual_minutes', 'completed_quantity', 'status', 'planned_date', 'labour_cost', 'overhead_cost'];
+    protected $fillable = ['company_id', 'production_order_id', 'seq', 'name', 'work_center_id', 'planned_minutes', 'actual_minutes', 'completed_quantity', 'status', 'planned_date', 'planned_end_date', 'labour_cost', 'overhead_cost'];
 
-    protected $casts = ['planned_minutes' => 'decimal:2', 'actual_minutes' => 'decimal:2', 'completed_quantity' => 'decimal:4', 'planned_date' => 'date', 'labour_cost' => 'decimal:2', 'overhead_cost' => 'decimal:2'];
+    protected $casts = ['planned_minutes' => 'decimal:2', 'actual_minutes' => 'decimal:2', 'completed_quantity' => 'decimal:4', 'planned_date' => 'date', 'planned_end_date' => 'date', 'labour_cost' => 'decimal:2', 'overhead_cost' => 'decimal:2'];
 
     public function order(): BelongsTo
     {

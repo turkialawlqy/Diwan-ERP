@@ -190,16 +190,21 @@ class ProjectAllocationService
         $roles = $basis === 'revenue' ? ['contract_revenue'] : ['project_costs', 'subcontractor_costs'];
         $accountIds = array_map(fn ($r) => $this->map->id($r), $roles);
         $own = (new ProjectAllocationRun)->getMorphClass();
+        // One grouped read of the ledger for all the projects, not one per project.
+        $byCentre = [];
+        foreach ($projects->pluck('cost_center_id')->filter()->unique()->chunk(1000) as $centres) {
+            $byCentre += DB::table('journal_entry_lines as l')->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
+                ->where('l.company_id', $this->companyId())->whereIn('l.cost_center_id', $centres->all())->whereIn('l.account_id', $accountIds)
+                ->whereIn('e.status', ['posted', 'reversed'])
+                ->where(fn ($q) => $q->whereNull('e.source_type')->orWhere('e.source_type', '!=', $own))   // earlier allocations are not direct cost
+                ->whereBetween('e.date', [$from->toDateString(), $to->toDateString().' 23:59:59'])
+                ->groupBy('l.cost_center_id')->selectRaw('l.cost_center_id, COALESCE(SUM(l.debit - l.credit), 0) as v')->pluck('v', 'cost_center_id')->all();
+        }
         foreach ($projects as $project) {
             if (! $project->cost_center_id) {
                 continue;
             }
-            $net = (float) DB::table('journal_entry_lines as l')->join('journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
-                ->where('l.company_id', $this->companyId())->where('l.cost_center_id', $project->cost_center_id)->whereIn('l.account_id', $accountIds)
-                ->whereIn('e.status', ['posted', 'reversed'])
-                ->where(fn ($q) => $q->whereNull('e.source_type')->orWhere('e.source_type', '!=', $own))   // earlier allocations are not direct cost
-                ->whereBetween('e.date', [$from->toDateString(), $to->toDateString().' 23:59:59'])
-                ->selectRaw('COALESCE(SUM(l.debit - l.credit), 0) as v')->value('v');
+            $net = (float) ($byCentre[$project->cost_center_id] ?? 0);
             $value = $basis === 'revenue' ? -$net : $net;
             if ($value > 0.004) {
                 $values[$project->id] = round($value, 2);

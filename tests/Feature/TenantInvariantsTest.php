@@ -33,6 +33,8 @@ class TenantInvariantsTest extends TestCase
         'document_sequences' => 'numbering counters, only touched by DocumentNumberService with the company id',
         'numbering_rules' => 'numbering prefixes, only touched by NumberingRules with the company id',
         'branch_account_balances' => 'monthly totals per branch, written only by BranchBalances (posting, rebuild) and read by AccountingReports, always with the company id',
+        'fiscal_year_balance_snapshots' => 'balances frozen at year closing, written only by YearEndClosing and read by the closing reports, always with the company id',
+        'fiscal_year_stock_snapshots' => 'stock quantities and values frozen at year closing, written only by YearEndClosing and read by the closing reports, always with the company id',
         'cash_flow_balances' => 'monthly cash-flow totals per branch and shape of entry, written and read only by CashFlowBalances, always with the company id',
     ];
 

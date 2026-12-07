@@ -4,11 +4,13 @@ namespace App\Services\Reports;
 
 use App\Http\Controllers\Equipment\EquipmentReportController;
 use App\Http\Controllers\HR\HrReportController;
+use App\Http\Controllers\Projects\ProjectReportController;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\Warehouse;
 use App\Services\Equipment\EquipmentReports;
+use App\Services\Projects\ProjectReports;
 use App\Services\TenantManager;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -26,6 +28,9 @@ class ExtraReports
         'equipment-attendance' => 'equipment.reports.export', 'equipment-maintenance-log' => 'equipment.reports.export', 'equipment-preparation' => 'equipment.reports.export',
         'equipment-operators' => 'equipment.reports.export', 'equipment-parts' => 'equipment.reports.export', 'equipment-hours' => 'equipment.reports.export',
         'hr-gosi' => 'hr.reports.export', 'hr-saudization' => 'hr.reports.export',
+        'projects-portfolio' => 'projects.reports.export', 'projects-billings' => 'projects.reports.export', 'projects-costs' => 'projects.reports.export',
+        'projects-subcontracts' => 'projects.reports.export', 'projects-retention' => 'projects.reports.export', 'projects-variations' => 'projects.reports.export',
+        'projects-claims' => 'projects.reports.export', 'projects-progress' => 'projects.reports.export', 'projects-cashflow' => 'projects.reports.export',
         'inv-valuation' => 'inventory.reports.export', 'inv-reorder' => 'inventory.reports.export', 'inv-slow-moving' => 'inventory.reports.export', 'inv-expiry' => 'inventory.reports.export',
     ];
 
@@ -33,16 +38,23 @@ class ExtraReports
         'equipment-profitability' => 'ربحية المعدات', 'equipment-utilization' => 'نسبة تشغيل المعدات', 'equipment-compliance' => 'التزام الصيانة', 'equipment-attendance' => 'الحضور اليومي للمعدات',
         'equipment-maintenance-log' => 'سجل الصيانة', 'equipment-preparation' => 'تحضير المعدات', 'equipment-operators' => 'مشغّلو المعدات', 'equipment-parts' => 'قطع الغيار المصروفة للمعدات',
         'equipment-hours' => 'ساعات تشغيل المعدات', 'hr-gosi' => 'تقرير التأمينات الشهري', 'hr-saudization' => 'مؤشر السعودة', 'inv-valuation' => 'تقييم المخزون',
+        'projects-portfolio' => 'ملخص المشاريع', 'projects-billings' => 'سجل مستخلصات المشاريع', 'projects-costs' => 'تكاليف المشاريع حسب النوع', 'projects-subcontracts' => 'موقف مقاولي الباطن',
+        'projects-retention' => 'المحتجزات والدفعات المقدمة', 'projects-variations' => 'أوامر التغيير', 'projects-claims' => 'مطالبات المشاريع', 'projects-progress' => 'الإنجاز والجدول الزمني',
+        'projects-cashflow' => 'الموقف النقدي للمشاريع',
         'inv-reorder' => 'حد إعادة الطلب', 'inv-slow-moving' => 'الأصناف الراكدة', 'inv-expiry' => 'تواريخ الصلاحية',
     ];
 
     /** The module a report belongs to, where it can be switched off. */
-    public const MODULES = ['equipment-' => 'equipment', 'hr-' => 'hr'];
+    public const MODULES = ['equipment-' => 'equipment', 'hr-' => 'hr', 'projects-' => 'projects'];
 
     protected const MONEY = ['revenue', 'recovery', 'income', 'maintenance', 'rent_in', 'depreciation', 'costs', 'net', 'cost_per_hour', 'parts_cost', 'amount'];
 
     public function build(string $key, Request $request): array
     {
+        if (str_starts_with($key, 'projects-')) {
+            return $this->projects(substr($key, 9), $request);
+        }
+
         return str_starts_with($key, 'equipment-') ? $this->equipment(substr($key, 10), $request) : match ($key) {
             'hr-gosi' => $this->gosi($request),
             'hr-saudization' => $this->saudization($request),
@@ -51,6 +63,23 @@ class ExtraReports
             'inv-slow-moving' => $this->slowMoving($request),
             'inv-expiry' => $this->expiry($request),
         };
+    }
+
+    /** A report of «تقارير المقاولات» with the filters of its page and a closing totals row. */
+    protected function projects(string $type, Request $request): array
+    {
+        [, $from, $to, $filters] = ProjectReportController::params($request, $type);
+        [$title, , $period, $columns] = ProjectReports::TYPES[$type];
+        $report = app(ProjectReports::class)->run($type, $from, $to, $filters);
+        $rows = $report['rows'];
+        $bold = [];
+        if ($report['totals'] && $rows) {
+            $rows[] = array_intersect_key($report['totals'], $columns) + [array_key_first($columns) => 'الإجمالي'];
+            $bold[] = count($rows) - 1;
+        }
+
+        return $this->table(self::TITLES['projects-'.$type], $period ? 'من '.$from->toDateString().' إلى '.$to->toDateString() : 'حتى '.now()->toDateString(),
+            array_map(fn ($key, $c) => [$key, $c[0], $c[1] === 'money' ? 'money' : ($c[1] === 'text' || $c[1] === 'date' ? 'text' : 'number')], array_keys($columns), $columns), $rows, $bold);
     }
 
     protected function equipment(string $slug, Request $request): array

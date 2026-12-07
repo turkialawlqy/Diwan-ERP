@@ -66,14 +66,23 @@ class DepreciationService
         $month = $month->copy()->endOfMonth();
         $posted = 0;
         $total = 0.0;
+        $failed = [];
 
         FixedAsset::with('category')
             ->where('status', 'active')
             ->where('depreciation_start_date', '<=', $month->toDateString())
             ->orderBy('id')
-            ->chunkById(200, function ($assets) use ($month, &$posted, &$total) {
+            ->chunkById(200, function ($assets) use ($month, &$posted, &$total, &$failed) {
                 foreach ($assets as $asset) {
-                    $amount = $this->depreciateThrough($asset, $month);
+                    // One asset that cannot post (a closed period, a branch closed for the year) does not stop the others.
+                    try {
+                        $amount = $this->depreciateThrough($asset, $month);
+                    } catch (\Throwable $e) {
+                        report($e);
+                        $failed[] = ['asset' => trim(($asset->code ?? '').' '.($asset->name_ar ?? '')) ?: (string) $asset->id, 'error' => $e->getMessage()];
+
+                        continue;
+                    }
                     if ($amount > 0) {
                         $posted++;
                         $total += $amount;
@@ -81,7 +90,7 @@ class DepreciationService
                 }
             });
 
-        return ['assets' => $posted, 'amount' => round($total, 2)];
+        return ['assets' => $posted, 'amount' => round($total, 2), 'failed' => $failed];
     }
 
     /**
@@ -155,8 +164,8 @@ class DepreciationService
     /**
      * The months still to come, as the monthly run would post them (nothing
      * is posted). Units of production depends on future usage: none.
-     * Declining balance stops at the end of the useful life, leaving the
-     * book value it has not reached.
+     * Declining balance writes off what is left in the last month of the
+     * useful life.
      *
      * @return array<int, array{period: int, amount: float, accumulated: float, book_value: float}>
      */
@@ -169,11 +178,10 @@ class DepreciationService
         $simulated = $asset->replicate();
         $simulated->setRelation('category', $asset->category);
 
-        $done = AssetDepreciation::where('fixed_asset_id', $asset->id)->count();
         $last = AssetDepreciation::where('fixed_asset_id', $asset->id)->max('period');
         $cursor = $last ? $this->monthStart((int) $last)->addMonthNoOverflow()
             : Carbon::parse($asset->depreciation_start_date)->startOfMonth();
-        $months = $asset->depreciation_method === 'declining_balance' ? max(0, $asset->useful_life_months - $done) : 1200;
+        $months = 1200;
 
         $rows = [];
         while (count($rows) < $months) {
@@ -228,6 +236,11 @@ class DepreciationService
             $rate = (float) ($asset->category->declining_rate ?: (200 / max(1, $asset->useful_life_months / 12)));
             $bookValue = (float) $asset->cost - (float) $asset->accumulated_depreciation - (float) $asset->accumulated_impairment;
             $amount = round($bookValue * ($rate / 100) / 12, 2);
+            // The last month of the useful life takes what the declining rate has not reached.
+            $elapsed = (int) Carbon::parse($asset->acquisition_date)->startOfMonth()->diffInMonths($this->monthStart($period));
+            if ($elapsed + 1 >= $asset->useful_life_months) {
+                $amount = $remaining;
+            }
         } elseif ((float) $asset->accumulated_impairment > 0) {
             $month = $this->monthStart($period);
             $elapsed = (int) Carbon::parse($asset->acquisition_date)->startOfMonth()->diffInMonths($month);
@@ -325,6 +338,11 @@ class DepreciationService
         }
         if ($date->lt(Carbon::parse($asset->acquisition_date))) {
             throw new AccountingException('تاريخ الاستبعاد قبل تاريخ شراء الأصل.');
+        }
+
+        if ($asset->last_depreciation_date && Carbon::parse($asset->last_depreciation_date)->startOfMonth()->gt($date)) {
+            $last = Carbon::parse($asset->last_depreciation_date)->format('Y-m');
+            throw new AccountingException("أُهلك الأصل حتى {$last}: لا يُستبعد بتاريخ أسبق من آخر إهلاك مرحَّل.");
         }
 
         $asset->loadMissing('category');

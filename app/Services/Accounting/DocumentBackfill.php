@@ -45,9 +45,11 @@ class DocumentBackfill
             $jobs = [
                 // Billing invoices are posted by their progress billing (contract revenue).
                 'invoices' => [Invoice::query()->whereNotIn('id', ProgressBilling::whereNotNull('invoice_id')->select('invoice_id')), 'invoice_number', fn (Invoice $d) => $this->salesInvoice($d)],
-                'credit_notes' => [CreditNote::query()->whereIn('status', ['approved', 'refunded']), 'credit_note_number', fn (CreditNote $d) => $this->poster->creditNote($d)],
+                // (a note that cancels a project billing or advance has no entry of its own: the reversal is its entry)
+                'credit_notes' => [CreditNote::query()->whereIn('status', ['approved', 'refunded'])->whereNotIn('id', DB::table('progress_billings')->whereNotNull('credit_note_id')->select('credit_note_id'))->whereNotIn('id', DB::table('project_advances')->whereNotNull('credit_note_id')->select('credit_note_id')), 'credit_note_number', fn (CreditNote $d) => $this->poster->creditNote($d)],
                 'customer_payments' => [CustomerPayment::where('status', '!=', 'cancelled'), 'payment_number', fn (CustomerPayment $d) => $this->poster->customerPayment($d)],
-                'purchase_invoices' => [PurchaseInvoice::query(), 'invoice_number', fn (PurchaseInvoice $d) => $this->purchaseInvoice($d)],
+                // (a project bill is posted by its certificate / cost)
+                'purchase_invoices' => [PurchaseInvoice::query()->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'project')), 'invoice_number', fn (PurchaseInvoice $d) => $this->purchaseInvoice($d)],
                 // Payments recorded together with their bill are covered by the bill's entry.
                 'supplier_payments' => [SupplierPayment::where('status', '!=', 'cancelled')->where(fn ($q) => $q->whereNull('notes')->orWhere('notes', 'not like', self::BILL_PAYMENT_NOTE)), 'payment_number', fn (SupplierPayment $d) => $this->poster->supplierPayment($d)],
                 'expenses' => [Expense::query(), 'expense_number', fn (Expense $d) => $this->poster->expense($d)],

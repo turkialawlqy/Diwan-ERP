@@ -23,9 +23,14 @@ class FreeformLayout
 
     public const TYPES = ['text', 'image', 'qr', 'line', 'box', 'table'];
 
-    public const PAGES = ['all', 'first', 'last', 'not_first', 'not_last'];
+    /** «summary»: a closing page after the item pages (a cover sheet, a summary by section); its table shows the document's summary rows. */
+    public const PAGES = ['all', 'first', 'last', 'not_first', 'not_last', 'summary'];
 
-    public static function sanitize(array $layout, int $companyId): array
+    /**
+     * @param  array|null  $tableColumns  columns a table may show ([key, label, label_en, align]); null: the columns of documents.
+     *                                    A report passes its own columns.
+     */
+    public static function sanitize(array $layout, int $companyId, ?array $tableColumns = null): array
     {
         $page = $layout['page'] ?? [];
         $size = isset(self::PAPERS[$page['size'] ?? '']) ? $page['size'] : ((($page['size'] ?? '') === 'custom') ? 'custom' : 'A4');
@@ -40,7 +45,7 @@ class FreeformLayout
         $elements = [];
         foreach (array_slice(array_values($layout['elements'] ?? []), 0, 300) as $i => $el) {
             if (is_array($el) && in_array($el['type'] ?? null, self::TYPES, true)) {
-                $elements[] = self::element($el, $i, $w, $h, $companyId);
+                $elements[] = self::element($el, $i, $w, $h, $companyId, $tableColumns);
             }
         }
 
@@ -62,7 +67,7 @@ class FreeformLayout
         ];
     }
 
-    protected static function element(array $el, int $i, float $pw, float $ph, int $companyId): array
+    protected static function element(array $el, int $i, float $pw, float $ph, int $companyId, ?array $tableColumns = null): array
     {
         $type = $el['type'];
         $s = $el['style'] ?? [];
@@ -111,9 +116,9 @@ class FreeformLayout
             $out['orientation'] = ($el['orientation'] ?? 'h') === 'v' ? 'v' : 'h';
             $out['style']['border_width'] = self::num($s['border_width'] ?? 0.3, 0.05, 5);
         } elseif ($type === 'table') {
-            $known = array_column(array_merge(TemplateData::columns(), TemplateData::columns('journal')), null, 'key');
+            $known = array_column($tableColumns ?? array_merge(TemplateData::columns(), TemplateData::columns('journal'), TemplateExtras::allColumns()), null, 'key');
             $columns = [];
-            foreach (array_slice($el['columns'] ?? [], 0, 20) as $col) {
+            foreach (array_slice($el['columns'] ?? [], 0, 30) as $col) {
                 if (isset($known[$col['key'] ?? null])) {
                     $columns[] = [
                         'key' => $col['key'],
@@ -124,7 +129,8 @@ class FreeformLayout
                     ];
                 }
             }
-            $out['columns'] = $columns ?: [['key' => 'name', 'label' => 'الصنف', 'label_en' => '', 'width' => 100, 'align' => 'right']];
+            $first = $tableColumns[0] ?? ['key' => 'name', 'label' => 'الصنف', 'align' => 'right'];
+            $out['columns'] = $columns ?: [['key' => $first['key'], 'label' => $first['label'], 'label_en' => '', 'width' => 100, 'align' => $first['align'] ?? 'right']];
             $out['header_height'] = self::num($el['header_height'] ?? 10, 3, 40);
             $out['row_height'] = self::num($el['row_height'] ?? 7, 3, 60);
             $out['header_bg'] = self::color($el['header_bg'] ?? '#f1f5f9');
@@ -135,6 +141,8 @@ class FreeformLayout
             $out['row_lines'] = (bool) ($el['row_lines'] ?? false);
             $out['col_lines'] = (bool) ($el['col_lines'] ?? true);
             $out['stripe'] = self::color($el['stripe'] ?? null);
+            // Background of a report's total / heading rows (documents have none).
+            $out['total_bg'] = self::color($el['total_bg'] ?? null);
         }
 
         return $out;

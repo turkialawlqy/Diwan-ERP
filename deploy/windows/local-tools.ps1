@@ -32,10 +32,16 @@ $Current = Join-Path $Root 'current'
 $config = Get-Content (Join-Path $Root 'diwan.json') -Raw | ConvertFrom-Json
 
 function Done($text) { Write-Host ''; Write-Host $text -ForegroundColor Green; Write-Host ''; Read-Host 'Press Enter to close' | Out-Null }
+# Diwan's own programs only (those that run from its folder): a caddy.exe or php.exe of another program on this computer is left alone.
+function Get-DiwanProcesses($names) {
+    $prefix = $Root.TrimEnd('\') + '\'
+    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $names -contains $_.Name -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }
+}
 function Stop-Diwan {
     foreach ($t in @('Diwan Web', 'Diwan Worker')) { Stop-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue }
-    Get-Process caddy, php-cgi -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-    Get-CimInstance Win32_Process -Filter "Name = 'php.exe'" -ErrorAction SilentlyContinue |
+    Get-DiwanProcesses @('caddy.exe', 'php-cgi.exe') | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Get-DiwanProcesses @('php.exe') |
         Where-Object { $_.CommandLine -match 'queue:work|schedule:work' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 

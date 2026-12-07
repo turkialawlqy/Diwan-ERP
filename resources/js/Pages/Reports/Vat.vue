@@ -1,5 +1,6 @@
 <script setup>
 import PageHeader from '@/Components/UI/PageHeader.vue';
+import ExportButtons from '@/Components/UI/ExportButtons.vue';
 import DateRangeFilter from '@/Components/UI/DateRangeFilter.vue';
 import { Head, Link } from '@inertiajs/vue3';
 import AppLayout from '../../Layouts/AppLayout.vue';
@@ -7,7 +8,6 @@ import {
     HomeIcon,
     ChevronRightIcon,
     DocumentChartBarIcon,
-    PrinterIcon,
     CheckCircleIcon,
     BuildingLibraryIcon,
 } from '@heroicons/vue/24/outline';
@@ -24,9 +24,6 @@ const formatCurrency = (val) => {
     });
 };
 
-const printReport = () => {
-    window.print();
-};
 </script>
 
 <template>
@@ -38,13 +35,7 @@ const printReport = () => {
             <!-- Header Ribbon -->
             <PageHeader :title="$t('rep2_reports_vat.tax_return')" :crumbs="[{ label: $t('rep2_reports_vat.reports') }, { label: $t('rep2_reports_vat.tax_return') }]">
 <template #actions>
-<button 
-                        @click="printReport"
-                        class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs hover:shadow-indigo-500/20 transition-all flex items-center gap-1.5"
-                    >
-                        <PrinterIcon class="w-4 h-4 stroke-2" />
-                        <span>{{ $t('rep2_reports_vat.print_the_tax_return_draft') }}</span>
-                    </button>
+<ExportButtons report="summary-vat" :params="{ start_date: filters.start_date, end_date: filters.end_date }" permission="reports.vat.view" :printable="true" />
 </template>
 </PageHeader>
 

@@ -167,6 +167,10 @@ class AdminRequestService
             if (! $this->canHandle($by, $line, ! $handler)) {
                 abort(403, 'هذا الموظف ليس ضمن اختصاصك.');
             }
+            // Nobody records his own notification or attendance: another handler does.
+            if ($line->employee_id && (int) Employee::whereKey($line->employee_id)->value('user_id') === (int) $by->id) {
+                throw ValidationException::withMessages(['status' => 'لا تسجّل إجراءً على استدعائك الشخصي؛ يتولاه مسؤول آخر.']);
+            }
             if (! in_array($to, AdminRequestLine::FLOW[$line->status] ?? [], true)) {
                 throw ValidationException::withMessages(['status' => 'لا يمكن نقل السطر من «'.AdminRequestLine::STATUSES[$line->status].'» إلى «'.AdminRequestLine::STATUSES[$to].'».']);
             }

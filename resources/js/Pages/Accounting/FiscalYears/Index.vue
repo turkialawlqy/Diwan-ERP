@@ -6,12 +6,17 @@ import AppLayout from '@/Layouts/AppLayout.vue';
 import PageHeader from '@/Components/UI/PageHeader.vue';
 import { date } from '@/utils/format';
 import { ChevronDownIcon } from '@heroicons/vue/24/outline';
+import { ask } from '@/composables/useDialog';
 const { t } = useI18n();
 
 defineProps({ years: Array, periodTypes: Object });
 
 const setStatus = (period, status) => router.put(route('accounting.fiscal-periods.update', period.id), { status }, { preserveScroll: true });
-const reopenYear = (year) => confirm(t('a_years.confirm_reopen', { name: year.name })) && router.post(route('accounting.fiscal-years.reopen', year.id), {}, { preserveScroll: true });
+// Reopening reverses the closing entries and drops the kept snapshots: it always states why.
+const reopenYear = async (year) => {
+    const reason = await ask(t('a_years.confirm_reopen', { name: year.name }), { title: t('a_years.reopen'), input: 'textarea', placeholder: t('a_years.reopen_reason'), required: true, minLength: 5, danger: true, confirmText: t('a_years.reopen') });
+    if (reason) router.post(route('accounting.fiscal-years.reopen', year.id), { reason }, { preserveScroll: true });
+};
 
 const statusClass = { open: 'bg-emerald-50 text-emerald-700 border-emerald-200', closed: 'bg-amber-50 text-amber-700 border-amber-200', locked: 'bg-slate-100 text-slate-600 border-slate-300' };
 const statusLabel = computed(() => ({ open: t('a_years.st_open'), closed: t('a_years.st_closed'), locked: t('a_years.st_locked') }));
@@ -41,10 +46,9 @@ const expanded = ref(null);
                             {{ expanded === year.id ? $t('a_years.hide_periods') : $t('a_years.show_periods', { n: year.periods.length }) }}
                         </button>
                         <span :class="[statusClass[year.status], 'px-2.5 py-0.5 rounded-full border text-[11px] font-bold']">{{ statusLabel[year.status] }}</span>
-                        <template v-if="$can('accounting.fiscal_years.approve')">
-                            <Link v-if="year.status === 'open'" :href="route('accounting.fiscal-years.close-form', year.id)" class="px-3 py-1.5 rounded-xl border border-amber-300 text-amber-700 text-xs font-bold" data-close-year>{{ $t('a_years.close_the_year') }}</Link>
-                            <button v-else @click="reopenYear(year)" class="px-3 py-1.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold">{{ $t('a_years.reopen') }}</button>
-                        </template>
+                        <Link v-if="year.closings_count" :href="route('accounting.fiscal-years.closing-report', year.id)" class="px-3 py-1.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold" data-closing-report>{{ $t('a_years.closing_report') }}</Link>
+                        <Link v-if="year.status === 'open' && $can('accounting.fiscal_years.approve')" :href="route('accounting.fiscal-years.close-form', year.id)" class="px-3 py-1.5 rounded-xl border border-amber-300 text-amber-700 text-xs font-bold" data-close-year>{{ $t('a_years.close_the_year') }}</Link>
+                        <button v-if="(year.status === 'closed' || year.closings_count) && $can('accounting.fiscal_years.reopen')" @click="reopenYear(year)" class="px-3 py-1.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold" data-reopen-year>{{ $t('a_years.reopen') }}</button>
                     </div>
                 </div>
                 <div v-if="expanded === year.id" :class="year.periods.length <= 4 ? 'lg:grid-cols-4' : (year.periods.length <= 12 ? 'lg:grid-cols-6' : 'lg:grid-cols-8')" class="grid grid-cols-2 sm:grid-cols-3 gap-2 p-4 border-t border-slate-100 bg-slate-50/50">

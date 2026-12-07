@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Supplier;
+use App\Models\SupplierGroup;
 use App\Services\Accounting\DocumentPoster;
+use App\Services\Accounting\PartyGroupChange;
 use App\Services\Purchases\SupplierStatement;
 use App\Services\Tax\WithholdingTax;
 use App\Services\TenantManager;
@@ -63,12 +65,19 @@ class SupplierController extends Controller
      */
     public function create()
     {
-        return Inertia::render('Purchases/Suppliers/Form', ['whtCategories' => WithholdingTax::categories()]);
+        return Inertia::render('Purchases/Suppliers/Form', ['whtCategories' => WithholdingTax::categories(), 'groups' => $this->groups()]);
     }
 
     public function edit(Supplier $supplier)
     {
-        return Inertia::render('Purchases/Suppliers/Form', ['supplier' => $supplier, 'whtCategories' => WithholdingTax::categories()]);
+        return Inertia::render('Purchases/Suppliers/Form', ['supplier' => $supplier, 'whtCategories' => WithholdingTax::categories(), 'groups' => $this->groups($supplier)]);
+    }
+
+    /** Active supplier groups for the form's picker; the supplier's own group stays listed when switched off. */
+    protected function groups(?Supplier $supplier = null)
+    {
+        return SupplierGroup::where(fn ($q) => $q->where('is_active', true)->when($supplier?->supplier_group_id, fn ($q, $id) => $q->orWhere('id', $id)))
+            ->orderBy('code')->get(['id', 'code', 'name']);
     }
 
     public function store(Request $request)
@@ -87,6 +96,7 @@ class SupplierController extends Controller
             'is_non_resident' => 'nullable|boolean',
             'wht_category' => 'nullable|in:'.implode(',', array_keys(config('wht.categories'))),
             'country' => 'nullable|string|max:60',
+            'supplier_group_id' => 'nullable|tenant_exists:supplier_groups,id',
         ]);
 
         $companyId = app(TenantManager::class)->getTenantId()
@@ -113,6 +123,10 @@ class SupplierController extends Controller
                 'opening_balance' => $openingBal,
                 'current_balance' => $openingBal,
                 'status' => 'active',
+                'supplier_group_id' => $validated['supplier_group_id'] ?? null,
+                'is_non_resident' => (bool) ($validated['is_non_resident'] ?? false),
+                'wht_category' => $validated['wht_category'] ?? null,
+                'country' => $validated['country'] ?? null,
             ]);
 
             // Opening payable (positive) or supplier advance (negative) in the ledger, so the
@@ -158,9 +172,19 @@ class SupplierController extends Controller
             'is_non_resident' => 'nullable|boolean',
             'wht_category' => 'nullable|in:'.implode(',', array_keys(config('wht.categories'))),
             'country' => 'nullable|string|max:60',
+            'supplier_group_id' => 'nullable|tenant_exists:supplier_groups,id',
         ]);
 
-        $supplier->update($validated);
+        // Another group may post to another payables account: the supplier's balance moves with him (PartyGroupChange).
+        DB::transaction(function () use ($supplier, $validated) {
+            $moves = array_key_exists('supplier_group_id', $validated);
+            $groupId = $validated['supplier_group_id'] ?? null;
+            unset($validated['supplier_group_id']);
+            $supplier->update($validated);
+            if ($moves) {
+                app(PartyGroupChange::class)->move('supplier', $supplier, $groupId ? (int) $groupId : null);
+            }
+        });
 
         return back()->with('success', 'تم تحديث بيانات المورد بنجاح');
     }

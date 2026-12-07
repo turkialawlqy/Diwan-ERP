@@ -39,9 +39,8 @@ const viewReceipt = async (order) => {
     isReceiptModalOpen.value = true;
 };
 
-const printReceipt = () => {
-    window.print();
-};
+// The receipt prints through the company's receipt template (its PDF), never the page itself.
+const printReceipt = () => window.open(route('pos.order.receipt', activeOrder.value.id), '_blank');
 
 const formatCurrency = (val) => {
     return Number(val || 0).toLocaleString('en-US', {

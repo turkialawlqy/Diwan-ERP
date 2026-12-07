@@ -141,7 +141,7 @@ test('T05 other names and word forms: الزبائن, قيود, الاستاذ �
 });
 
 test('T06 a page that does not exist gives no result, not a made-up link', () => {
-    for (const q of ['مجموعات الموردين', 'صفحة غير موجودة إطلاقا', 'INV-2026-0001']) {
+    for (const q of ['مجموعات الوكلاء', 'صفحة غير موجودة إطلاقا', 'INV-2026-0001']) {
         const r = owner.search(q);
         assert.equal(r.items.length, 0, q);
         assert.equal(r.total, 0, q);

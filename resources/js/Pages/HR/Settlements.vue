@@ -20,6 +20,8 @@ const provision = useForm({ date: today() });
 const paying = ref(null);
 const payForm = useForm({ date: today(), bank_account_id: '' });
 const discard = (s) => { if (confirm(t('hr2_hr_settlements.delete_the_settlement_draft_noth'))) router.delete(route('hr.settlements.cancel', s.id), { preserveScroll: true }); };
+const unpay = (s) => { if (confirm(t('hr2_hr_settlements.cancel_payment_q'))) router.post(route('hr.settlements.unpay', s.id), {}, { preserveScroll: true }); };
+const unapprove = (s) => { if (confirm(t('hr2_hr_settlements.cancel_approval_q'))) router.post(route('hr.settlements.unapprove', s.id), {}, { preserveScroll: true }); };
 const approve = (s) => { if (confirm(t('hr2_hr_settlements.approve_the_settlement_and_end_t'))) router.post(route('hr.settlements.approve', s.id), {}, { preserveScroll: true }); };
 </script>
 
@@ -47,6 +49,8 @@ const approve = (s) => { if (confirm(t('hr2_hr_settlements.approve_the_settlemen
                                 <button v-if="s.status === 'draft' && $can('hr.settlements.approve')" @click="approve(s)" class="text-emerald-600 font-bold">{{ $t('hr_settlements.approve') }}</button>
                                 <button v-if="s.status === 'draft' && $can('hr.settlements.create')" @click="discard(s)" class="text-rose-600 font-bold" data-discard-settlement>{{ $t('hr_settlements.delete_the_draft') }}</button>
                                 <button v-if="s.status === 'approved' && $can('hr.settlements.approve') && Number(s.net_amount) > 0" @click="paying = s" class="text-indigo-600 font-bold">{{ $t('hr_settlements.pay') }}</button>
+                                <button v-if="s.status === 'approved' && $can('hr.settlements.approve')" @click="unapprove(s)" class="text-amber-700 font-bold ms-2">{{ $t('hr2_hr_settlements.cancel_approval') }}</button>
+                                <button v-if="s.status === 'paid' && $can('hr.settlements.approve')" @click="unpay(s)" class="text-amber-700 font-bold">{{ $t('hr2_hr_settlements.cancel_payment') }}</button>
                             </td>
                         </tr>
                         <tr v-if="!settlements.data.length"><td colspan="8" class="py-8 text-center text-slate-400">{{ $t('ui.no_data') }}</td></tr>

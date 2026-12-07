@@ -7,7 +7,6 @@ import ExportButtons from '@/Components/UI/ExportButtons.vue';
 import { amount } from '@/utils/format';
 
 defineProps({ report: Object, filters: Object });
-const printPage = () => window.print();
 </script>
 
 <template>
@@ -15,8 +14,7 @@ const printPage = () => window.print();
         <Head :title="$t('a_wht.withholding_tax_return')" />
         <PageHeader :title="$t('a_wht.withholding_tax_return')" :subtitle="$t('a_rep.range', { from: filters.start_date, to: filters.end_date })" :crumbs="[{ label: 'المحاسبة' }, { label: 'إقرار الضريبة' }, { label: 'الاستقطاع' }]">
             <template #actions>
-                <button @click="printPage" class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold print:hidden">{{ $t('ui.print') }}</button>
-                <ExportButtons report="withholding" :params="{ start_date: filters.start_date, end_date: filters.end_date }" permission="accounting.vat_return.export" />
+                <ExportButtons :printable="true" report="withholding" :params="{ start_date: filters.start_date, end_date: filters.end_date }" permission="accounting.vat_return.export" />
             </template>
         </PageHeader>
 

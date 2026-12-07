@@ -7,15 +7,15 @@ use App\Models\Company;
 use App\Models\CostCenter;
 use App\Models\PrintTemplate;
 use App\Models\Supplier;
-use App\Services\Documents\PdfRenderer;
+use App\Services\Documents\FreeformLayout;
+use App\Services\Documents\FreeformRenderer;
 use App\Services\TenantManager;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 
 /**
- * Print designs of the reports in ReportCatalog. A report has one design per company (a PrintTemplate of type
- * «report:<key>»): its header, its columns (shown, order, headings, widths), colours, page and footer. A report with
- * no design prints the standard way; one with a design prints with it, in PDF and from the page's print button.
+ * Print designs of the reports in ReportCatalog. Every report prints with a free design (elements placed on the page,
+ * the same designer documents use): the built-in one, or the company's own (a PrintTemplate of type «report:<key>»,
+ * one per report).
  */
 class ReportTemplates
 {
@@ -29,13 +29,16 @@ class ReportTemplates
         'cost-center-statement' => 'كشف مركز التكلفة', 'controls-exceptions' => 'الاستثناءات المحاسبية', 'party-reconciliation' => 'مطابقة العملاء والموردين',
         'customer-balances' => 'أرصدة العملاء', 'supplier-balances' => 'أرصدة الموردين', 'cash-movement' => 'حركة الصناديق والبنوك', 'dormant-accounts' => 'الحسابات دون حركة',
         'unusual-expenses' => 'المصروفات غير المعتادة', 'budget-dimensions' => 'الموازنة بالأبعاد', 'forecast-vs-actual' => 'التوقع مقابل الفعلي', 'closing-checklist' => 'قائمة تحقق الإقفال',
+        'year-reconciliation' => 'مطابقة الأرصدة الختامية والافتتاحية', 'inventory-reconciliation' => 'مطابقة المخزون مع الدفتر',
+        'chart-conflicts' => 'تعارضات دليل الحسابات',
         'approval-flow' => 'تدفق طلبات الموافقة', 'project-allocation' => 'توزيع التكاليف غير المباشرة', 'cash-forecast' => 'توقع السيولة',
         'tx-sales-invoices' => 'فواتير المبيعات', 'tx-purchase-invoices' => 'فواتير المشتريات', 'tx-customer-payments' => 'سندات القبض', 'tx-supplier-payments' => 'سندات الصرف للموردين',
         'tx-expenses' => 'المصروفات', 'tx-journal-lines' => 'أسطر القيود',
         ...ExtraReports::TITLES,
+        ...PrintedReports::TITLES,
     ];
 
-    public function __construct(protected ReportCatalog $catalog, protected PdfRenderer $pdf) {}
+    public function __construct(protected ReportCatalog $catalog) {}
 
     public static function type(string $key): string
     {
@@ -52,111 +55,108 @@ class ReportTemplates
         return substr($template->template_type, strlen(self::PREFIX));
     }
 
-    /** The design of a report for the current company, or null: the standard print. */
+    /** The company's own design of a report, or null: it prints with the built-in design. */
     public function forReport(string $key): ?PrintTemplate
     {
-        return PrintTemplate::where('template_type', self::type($key))->latest('id')->first();
+        return PrintTemplate::where('template_type', self::type($key))->latest('id')->get()->first(fn ($t) => self::isFreeform($t));
     }
 
-    /** report key => true, for the reports that have a design (shared with the pages: their print button follows it). */
+    /** report key => true, for the reports the company designed itself. */
     public function designed(): array
     {
-        return PrintTemplate::where('template_type', 'like', self::PREFIX.'%')->pluck('template_type')
-            ->mapWithKeys(fn ($t) => [substr($t, strlen(self::PREFIX)) => true])->all();
+        return PrintTemplate::where('template_type', 'like', self::PREFIX.'%')->get()->filter(fn ($t) => self::isFreeform($t))
+            ->mapWithKeys(fn ($t) => [self::keyOf($t) => true])->all();
     }
 
-    public function defaultLayout(array $columns = []): array
+    /** A design made in the designer (rows left by the retired quick designer are not one). */
+    public static function isFreeform(?PrintTemplate $template): bool
     {
-        return [
-            'mode' => 'report',
-            'page' => ['orientation' => 'portrait', 'size' => 'A4', 'margin' => 12, 'font_size' => 9.5],
-            'header' => ['show_logo' => true, 'show_company' => true, 'show_tax_number' => true, 'show_date' => true, 'show_subtitle' => true, 'title' => '', 'title_align' => 'center', 'title_size' => 16],
-            'table' => ['header_bg' => '#f1f5f9', 'header_color' => '#0f172a', 'zebra' => false, 'total_bg' => '#f8fafc', 'borders' => 'light', 'columns' => $this->columnSettings($columns)],
-            'footer' => ['text' => '', 'show_page_number' => true, 'signatures' => []],
-            'color' => '#0f172a',
-        ];
+        return $template && ($template->layout_data['mode'] ?? null) === 'freeform';
     }
 
-    /** @param array<int, array{key: string, label: string, type?: string}> $columns */
-    protected function columnSettings(array $columns): array
+    /**
+     * The columns the report has: from a sample of it, else the ones its design was saved with.
+     *
+     * @return array<int, array{key: string, label: string, type: string}>
+     */
+    public function columnsOf(string $key, ?PrintTemplate $template = null, ?array $sample = null): array
     {
-        return array_map(fn ($c) => ['key' => $c['key'], 'label' => $c['label'], 'visible' => true, 'width' => 0, 'align' => ($c['type'] ?? 'text') === 'text' ? 'right' : 'left'], $columns);
-    }
-
-    /** What a designer may send: every value is clamped to what the page can take. */
-    public function sanitize(array $in, array $columns): array
-    {
-        $d = $this->defaultLayout($columns);
-        $color = fn ($v, $fallback) => is_string($v) && preg_match('/^#[0-9a-fA-F]{6}$/', $v) ? $v : $fallback;
-        $num = fn ($v, $min, $max, $fallback) => is_numeric($v) ? max($min, min($max, (float) $v)) : $fallback;
-        $bool = fn ($v, $fallback) => $v === null ? $fallback : filter_var($v, FILTER_VALIDATE_BOOLEAN);
-        $text = fn ($v, $max) => is_string($v) ? mb_substr(trim($v), 0, $max) : '';
-
-        $page = (array) ($in['page'] ?? []);
-        $header = (array) ($in['header'] ?? []);
-        $table = (array) ($in['table'] ?? []);
-        $footer = (array) ($in['footer'] ?? []);
-
-        $known = collect($columns)->keyBy('key');
-        $saved = collect($table['columns'] ?? [])->filter(fn ($c) => is_array($c) && $known->has($c['key'] ?? null))->unique('key');
-        // The columns of the report in the order the design gives; any column the design does not know comes last, shown.
-        $ordered = $saved->map(fn ($c) => ['key' => $c['key'], 'label' => $text($c['label'] ?? '', 60) ?: $known[$c['key']]['label'], 'visible' => $bool($c['visible'] ?? true, true),
-            'width' => $num($c['width'] ?? 0, 0, 80, 0), 'align' => in_array($c['align'] ?? null, ['right', 'center', 'left'], true) ? $c['align'] : 'right'])->values()->all();
-        foreach ($known->keys()->diff(array_column($ordered, 'key')) as $key) {
-            $ordered[] = $this->columnSettings([$known[$key]])[0];
+        $sample ??= $this->sample($key);
+        if ($sample) {
+            return $sample['columns'];
         }
-        if (! collect($ordered)->contains('visible', true) && $ordered) {
-            $ordered[0]['visible'] = true;
-        }
+        $saved = collect($template?->layout_data['freeform']['elements'] ?? [])->where('type', 'table')->flatMap(fn ($t) => $t['columns'] ?? [])->unique('key')->values()->all();
 
-        return [
-            'mode' => 'report',
-            'page' => ['orientation' => ($page['orientation'] ?? '') === 'landscape' ? 'landscape' : 'portrait', 'size' => ($page['size'] ?? '') === 'A3' ? 'A3' : 'A4',
-                'margin' => $num($page['margin'] ?? null, 5, 30, $d['page']['margin']), 'font_size' => $num($page['font_size'] ?? null, 7, 14, $d['page']['font_size'])],
-            'header' => ['show_logo' => $bool($header['show_logo'] ?? null, true), 'show_company' => $bool($header['show_company'] ?? null, true), 'show_tax_number' => $bool($header['show_tax_number'] ?? null, true),
-                'show_date' => $bool($header['show_date'] ?? null, true), 'show_subtitle' => $bool($header['show_subtitle'] ?? null, true), 'title' => $text($header['title'] ?? '', 120),
-                'title_align' => in_array($header['title_align'] ?? null, ['right', 'center', 'left'], true) ? $header['title_align'] : 'center', 'title_size' => $num($header['title_size'] ?? null, 10, 28, 16)],
-            'table' => ['header_bg' => $color($table['header_bg'] ?? null, $d['table']['header_bg']), 'header_color' => $color($table['header_color'] ?? null, $d['table']['header_color']),
-                'zebra' => $bool($table['zebra'] ?? null, false), 'total_bg' => $color($table['total_bg'] ?? null, $d['table']['total_bg']),
-                'borders' => in_array($table['borders'] ?? null, ['none', 'light', 'full'], true) ? $table['borders'] : 'light', 'columns' => $ordered],
-            'footer' => ['text' => $text($footer['text'] ?? '', 300), 'show_page_number' => $bool($footer['show_page_number'] ?? null, true),
-                'signatures' => collect((array) ($footer['signatures'] ?? []))->map(fn ($s) => $text($s, 40))->filter()->take(4)->values()->all()],
-            'color' => $color($in['color'] ?? null, $d['color']),
-        ];
+        return array_map(fn ($c) => ['key' => $c['key'], 'label' => $c['label'] ?? $c['key'], 'type' => 'text'], $saved);
     }
 
-    /** The table as the design wants it: its columns in order, hidden ones out, headings and widths from the design. */
-    public function apply(array $table, array $layout): array
+    /** Made by the system and not saved by anyone yet: it prints as the built-in design (which follows the report's columns). */
+    public static function isUntouched(?PrintTemplate $template): bool
     {
-        $byKey = collect($table['columns'])->keyBy('key');
-        $columns = [];
-        foreach ($layout['table']['columns'] ?? [] as $setting) {
-            if (! ($setting['visible'] ?? true) || ! $byKey->has($setting['key'])) {
+        return self::isFreeform($template) && ! empty($template->layout_data['auto']);
+    }
+
+    /**
+     * Every report of the list gets its design in the templates list (made from the built-in one), so each is there to
+     * open and edit. A report whose columns cannot be read yet (nothing to sample) is left for later.
+     *
+     * @param  array<int, string>  $keys
+     */
+    public function ensureAll(array $keys, int $companyId): void
+    {
+        $existing = PrintTemplate::where('template_type', 'like', self::PREFIX.'%')->get()->keyBy('template_type');
+        $missing = array_filter($keys, fn ($key) => ! self::isFreeform($existing[self::type($key)] ?? null));
+        if (! $missing) {
+            return;
+        }
+        if (! app()->runningInConsole()) {
+            @set_time_limit(180);
+        }
+        foreach ($missing as $key) {
+            $columns = $this->columnsOf($key);
+            if (! $columns) {
                 continue;
             }
-            $columns[] = array_merge($byKey[$setting['key']], ['label' => $setting['label'] ?: $byKey[$setting['key']]['label'], 'width' => $setting['width'] ?? 0, 'align' => $setting['align'] ?? 'right']);
+            $layout = $this->newLayout($key, $columns, $companyId) + ['auto' => true];
+            if ($old = $existing[self::type($key)] ?? null) {
+                $old->update(['layout_data' => $layout]); // left by the retired quick designer
+            } else {
+                PrintTemplate::create([
+                    'template_type' => self::type($key), 'name' => mb_substr('تصميم: '.self::TITLES[$key], 0, 100), 'primary_color' => '#0f172a',
+                    'show_logo' => true, 'show_qr' => false, 'show_stamp' => false, 'show_bank_details' => false,
+                    'layout_data' => $layout, 'is_default' => true,
+                ]);
+            }
         }
-        foreach ($byKey->except(array_column($layout['table']['columns'] ?? [], 'key')) as $c) {
-            $columns[] = $c + ['width' => 0, 'align' => ($c['type'] ?? 'text') === 'text' ? 'right' : 'left'];
-        }
-
-        return array_merge($table, ['columns' => $columns ?: $table['columns']]);
     }
 
-    /** The PDF of a table with a design. */
-    public function pdf(array $table, PrintTemplate $template): string
+    /** The layout_data a new design of the report starts with: the built-in design. */
+    public function newLayout(string $key, array $columns, int $companyId): array
     {
-        $layout = $this->sanitize((array) $template->layout_data, $table['columns']);
-        $company = app(TenantManager::class)->getCompany() ?? Company::first();
-        $logo = $layout['header']['show_logo'] && $company?->logoPath() ? Storage::disk('public')->path($company->logoPath()) : null;
-        $page = $layout['page'];
+        return ['mode' => 'freeform', 'freeform' => $this->builtIn($key, $columns, $companyId)];
+    }
 
-        return $this->pdf->render('pdf.report-custom', [
-            'table' => $this->apply($table, $layout), 'layout' => $layout, 'companyName' => $company?->name, 'taxNumber' => $company?->tax_number, 'logo' => $logo,
-        ], [], $layout['header']['title'] ?: $table['title'], [
-            'format' => $page['size'].($page['orientation'] === 'landscape' ? '-L' : ''),
-            'margin_left' => $page['margin'], 'margin_right' => $page['margin'], 'margin_top' => $page['margin'], 'margin_bottom' => $page['margin'] + 2,
-        ]);
+    /** The built-in design, sanitized for the report's columns. */
+    public function builtIn(string $key, array $columns, int $companyId): array
+    {
+        return FreeformLayout::sanitize(app(ReportFreeform::class)->preset($key, $columns), $companyId, ReportFreeform::columns($columns));
+    }
+
+    /** The sanitized free layout of a report's design. */
+    public function freeformLayout(PrintTemplate $template, array $columns): array
+    {
+        return FreeformLayout::sanitize((array) ($template->layout_data['freeform'] ?? []), (int) $template->company_id, ReportFreeform::columns($columns));
+    }
+
+    /** The PDF of a table: with the company's design of the report, else the built-in one. */
+    public function pdf(array $table, ?PrintTemplate $template = null, string $key = ''): string
+    {
+        $company = app(TenantManager::class)->getCompany() ?? Company::first();
+        $layout = self::isFreeform($template) && ! self::isUntouched($template)
+            ? $this->freeformLayout($template, $table['columns'])
+            : $this->builtIn($key, $table['columns'], (int) $company?->id);
+
+        return app(FreeformRenderer::class)->render($layout, app(ReportFreeform::class)->data($table, $company), $company, [], $table['title']);
     }
 
     /**
@@ -171,7 +171,7 @@ class ReportTemplates
             'consolidated-statement' => ['account_ids' => Account::where('is_parent', false)->orderBy('code')->limit(3)->pluck('id')->all()],
             'cost-center-statement' => ['cost_center_id' => CostCenter::orderBy('code')->value('id')],
             'supplier-statement' => ['supplier_id' => Supplier::orderBy('id')->value('id')],
-            default => [],
+            default => PrintedReports::sampleParams($key),
         };
         try {
             $table = $this->catalog->build($key, Request::create('/', 'GET', array_filter($params, fn ($v) => $v !== null && $v !== [])));

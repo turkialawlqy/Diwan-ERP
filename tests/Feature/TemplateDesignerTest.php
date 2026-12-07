@@ -45,21 +45,19 @@ class TemplateDesignerTest extends TestCase
 
         $response = $this->actingAs($this->user)->get(route('templates.designer', $template->id));
         $response->assertStatus(200);
-        $response->assertInertia(fn ($page) => $page->component('Templates/Designer'));
+        $response->assertInertia(fn ($page) => $page->component('Templates/FreeformDesigner'));
     }
 
     public function test_can_create_and_duplicate_template()
     {
         $response = $this->actingAs($this->user)->post(route('templates.store'), [
             'name' => 'قالب مخصص لاختبار النظام',
-            'template_type' => 'invoice_a4',
-            'primary_color' => '#0284c7',
+            'template_type' => 'quotation',
         ]);
 
         $created = PrintTemplate::where('name', 'قالب مخصص لاختبار النظام')->first();
         $this->assertNotNull($created);
-        $this->assertEquals('#0284c7', $created->primary_color);
-        $this->assertNotNull($created->layout_data);
+        $this->assertSame('freeform', $created->layout_data['mode']);
 
         // Test duplicate
         $dupResponse = $this->actingAs($this->user)->post(route('templates.duplicate', $created->id));

@@ -8,9 +8,9 @@ import PageHeader from '@/Components/UI/PageHeader.vue';
 import { money, date, qty } from '@/utils/format';
 const { t } = useI18n();
 
-defineProps({ purchaseReturn: Object });
+const props = defineProps({ purchaseReturn: Object });
 const settlement = computed(() => ({ credit: t('p_returns_create.reduce_the_supplier_balance'), cash: t('p_returns_create.cash_refund'), bank_transfer: t('p_returns_create.bank_refund') }));
-const printPage = () => window.print();
+const printPage = () => window.open(route('documents.pdf', { type: 'purchase_return', id: props.purchaseReturn.id }), '_blank');
 </script>
 
 <template>

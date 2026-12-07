@@ -47,6 +47,6 @@ const num = (v) => Number(v || 0).toLocaleString('en-US', { maximumFractionDigit
                 </tbody>
             </table>
         </div>
-        <Pagination :links="orders.links" class="mt-4" />
+        <Pagination :paginator="orders" class="mt-4" />
     </AppLayout>
 </template>

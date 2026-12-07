@@ -151,7 +151,8 @@ class BankAccount extends Model
         if (! $companyId) {
             return [];
         }
-        $groups = CustomerGroup::withoutGlobalScopes()->where('company_id', $companyId)->whereNotNull('account_id')->pluck('account_id');
+        $groups = CustomerGroup::withoutGlobalScopes()->where('company_id', $companyId)->whereNotNull('account_id')->pluck('account_id')
+            ->merge(SupplierGroup::withoutGlobalScopes()->where('company_id', $companyId)->whereNotNull('account_id')->pluck('account_id'));
         $categories = AssetCategory::withoutGlobalScopes()->where('company_id', $companyId)->get(['asset_account_id', 'accumulated_account_id', 'expense_account_id'])
             ->flatMap(fn (AssetCategory $category) => [$category->asset_account_id, $category->accumulated_account_id, $category->expense_account_id]);
         $templates = RecurringJournal::withoutGlobalScopes()->where('company_id', $companyId)

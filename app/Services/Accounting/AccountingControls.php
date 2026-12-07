@@ -33,6 +33,11 @@ use Illuminate\Support\Facades\DB;
  */
 class AccountingControls
 {
+    /** Debit minus credit of an entry by its lines (the header totals are always written equal, so they prove nothing). */
+    public const UNBALANCED = '(ABS('.self::LINES_DIFFERENCE.') > 0.005 OR ABS(journal_entries.total_debit - journal_entries.total_credit) > 0.005)';
+
+    public const LINES_DIFFERENCE = '(SELECT COALESCE(SUM(l.debit), 0) - COALESCE(SUM(l.credit), 0) FROM journal_entry_lines l WHERE l.journal_entry_id = journal_entries.id)';
+
     public function __construct(
         protected AccountingReports $reports,
         protected PartyBalanceReconciler $reconciler,
@@ -72,8 +77,9 @@ class AccountingControls
             ->orderBy('date')->limit(200)->get()->map(fn ($e) => $this->item($e->entry_number, $e->date, $e->description, $today, $e->creator?->name))->all()];
 
         $sections['unbalanced'] = ['label' => 'قيود مرحّلة غير متوازنة', 'rows' => JournalEntry::whereIn('status', [JournalEntry::STATUS_POSTED, JournalEntry::STATUS_REVERSED])
-            ->whereRaw('ABS(total_debit - total_credit) > 0.005')->orderBy('date')->limit(200)->get()
-            ->map(fn ($e) => $this->item($e->entry_number, $e->date, $e->description, $today, null, 'الفرق '.number_format(abs((float) $e->total_debit - (float) $e->total_credit), 2)))->all()];
+            ->select('journal_entries.*')->selectRaw(self::LINES_DIFFERENCE.' as lines_difference')
+            ->whereRaw(self::UNBALANCED)->orderBy('date')->limit(200)->get()
+            ->map(fn ($e) => $this->item($e->entry_number, $e->date, $e->description, $today, null, 'الفرق '.number_format(abs((float) $e->lines_difference) > 0.005 ? abs((float) $e->lines_difference) : abs((float) $e->total_debit - (float) $e->total_credit), 2)))->all()];
 
         $sections['no_reference'] = ['label' => 'قيود يدوية مرحّلة بلا مرجع ولا مستند مصدر', 'rows' => JournalEntry::with('creator:id,name')->where('status', JournalEntry::STATUS_POSTED)
             ->whereIn('entry_type', ['manual', 'adjustment'])->whereNull('source_type')->where(fn ($q) => $q->whereNull('reference')->orWhere('reference', ''))
@@ -159,7 +165,7 @@ class AccountingControls
     {
         $companyId = $this->companyId();
         $control = [];
-        foreach (['customer' => ['العملاء', 1, $this->parties->receivableAccountIds($companyId), Customer::class], 'supplier' => ['الموردون', -1, array_filter([$this->map->find('payables', $companyId)]), Supplier::class]] as $kind => [$label, $sign, $accounts, $model]) {
+        foreach (['customer' => ['العملاء', 1, $this->parties->receivableAccountIds($companyId), Customer::class], 'supplier' => ['الموردون', -1, $this->parties->payableAccountIds($companyId), Supplier::class]] as $kind => [$label, $sign, $accounts, $model]) {
             $rows = $this->lines()->whereIn('l.account_id', $accounts ?: [0])->selectRaw('COALESCE(SUM(l.debit - l.credit), 0) as total, COALESCE(SUM(CASE WHEN l.party_type = ? THEN l.debit - l.credit ELSE 0 END), 0) as tagged', [$kind])->first();
             $ledger = round($sign * (float) $rows->total, 2);
             $tagged = round($sign * (float) $rows->tagged, 2);
@@ -179,7 +185,7 @@ class AccountingControls
     {
         $companyId = $this->companyId();
         $customers = $kind === 'customer';
-        $accounts = $customers ? $this->parties->receivableAccountIds($companyId) : array_filter([$this->map->find('payables', $companyId)]);
+        $accounts = $customers ? $this->parties->receivableAccountIds($companyId) : $this->parties->payableAccountIds($companyId);
         $sign = $customers ? 1 : -1;
         $range = [$from->toDateString(), $to->toDateString().' 23:59:59'];
 

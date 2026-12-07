@@ -142,7 +142,7 @@ const apply = () => {
                         </tbody>
                     </table>
                 </div>
-                <Pagination :links="statement.lines.links" />
+                <Pagination :paginator="statement.lines" />
             </div>
         </template>
     </AppLayout>

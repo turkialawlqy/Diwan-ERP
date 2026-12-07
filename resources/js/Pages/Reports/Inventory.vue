@@ -1,5 +1,6 @@
 <script setup>
 import PageHeader from '@/Components/UI/PageHeader.vue';
+import ExportButtons from '@/Components/UI/ExportButtons.vue';
 import { Head, Link } from '@inertiajs/vue3';
 import AppLayout from '../../Layouts/AppLayout.vue';
 import {
@@ -8,7 +9,6 @@ import {
     CubeIcon,
     BanknotesIcon,
     ExclamationTriangleIcon,
-    PrinterIcon,
 } from '@heroicons/vue/24/outline';
 
 const props = defineProps({
@@ -23,9 +23,6 @@ const formatCurrency = (val) => {
     });
 };
 
-const printReport = () => {
-    window.print();
-};
 </script>
 
 <template>
@@ -36,13 +33,7 @@ const printReport = () => {
             <!-- Header Ribbon -->
             <PageHeader :title="$t('rep2_reports_inventory.inventory_valuation_report')" :crumbs="[{ label: $t('rep2_reports_inventory.reports') }, { label: $t('rep2_reports_inventory.inventory_report') }]">
 <template #actions>
-<button 
-                        @click="printReport"
-                        class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs hover:shadow-indigo-500/20 transition-all flex items-center gap-1.5"
-                    >
-                        <PrinterIcon class="w-4 h-4 stroke-2" />
-                        <span>{{ $t('rep2_reports_inventory.print_the_inventory_report') }}</span>
-                    </button>
+<ExportButtons report="summary-inventory" permission="reports.inventory.view" :printable="true" />
 </template>
 </PageHeader>
 

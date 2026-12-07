@@ -4,11 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Models\Company;
 use App\Models\PrintTemplate;
+use App\Services\Documents\DocumentSharing;
 use App\Services\Documents\FreeformLayout;
 use App\Services\Documents\FreeformPresets;
 use App\Services\Documents\FreeformRenderer;
 use App\Services\Documents\FreeformTemplates;
 use App\Services\Documents\TemplateData;
+use App\Services\Reports\ReportFreeform;
+use App\Services\Reports\ReportTemplates;
 use App\Services\TenantManager;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -30,13 +33,16 @@ class FreeformTemplateController extends Controller
         abort_unless(FreeformTemplates::isFreeform($template), 404);
         $company = app(TenantManager::class)->getCompany();
         $kind = $template->template_type;
+        $report = $this->report($template);
 
         return Inertia::render('Templates/FreeformDesigner', [
             'template' => $template->only(['id', 'name', 'template_type', 'is_default']),
-            'layout' => FreeformLayout::sanitize($template->layout_data['freeform'] ?? [], $template->company_id),
-            'catalogue' => TemplateData::catalogue($kind),
-            'documents' => $this->recentDocuments($kind),
-            'preview' => $this->previewData($kind, $company, null),
+            'layout' => $report ? $report['designs']->freeformLayout($template, $report['columns']) : FreeformLayout::sanitize($template->layout_data['freeform'] ?? [], $template->company_id),
+            'catalogue' => $report ? app(ReportFreeform::class)->catalogue($report['key'], $report['columns']) : TemplateData::catalogue($kind),
+            'documents' => $report ? [] : $this->recentDocuments($kind),
+            'preview' => $report ? $this->reportPreview($report, $company) : $this->previewData($kind, $company, null),
+            // A report's design: where its quick design and its standard print are.
+            'report' => $report ? ['key' => $report['key'], 'title' => ReportTemplates::TITLES[$report['key']], 'has_sample' => $report['sample'] !== null] : null,
             'fonts' => collect(FreeformLayout::FONTS)->map(fn ($f, $key) => ['key' => $key, 'label' => $f[0], 'url' => route('templates.fonts', $key), 'bold' => $f[2] ? route('templates.fonts', [$key, 'bold' => 1]) : null])->values(),
             'papers' => FreeformLayout::PAPERS,
             'logo' => $company->logoPath() ? route('company.logo') : null,
@@ -48,6 +54,9 @@ class FreeformTemplateController extends Controller
     public function data(Request $request, PrintTemplate $template): JsonResponse
     {
         abort_unless(FreeformTemplates::isFreeform($template), 404);
+        if ($report = $this->report($template)) {
+            return response()->json($this->reportPreview($report, app(TenantManager::class)->getCompany()));
+        }
 
         return response()->json($this->previewData($template->template_type, app(TenantManager::class)->getCompany(), $request->integer('document') ?: null));
     }
@@ -58,8 +67,9 @@ class FreeformTemplateController extends Controller
         abort_unless(FreeformTemplates::isFreeform($template), 404);
         $request->validate(['freeform' => 'required|array', 'document' => 'nullable|integer']);
         $company = app(TenantManager::class)->getCompany();
-        $layout = FreeformLayout::sanitize((array) $request->input('freeform'), $company->id);
-        $data = $this->previewData($template->template_type, $company, $request->integer('document') ?: null);
+        $report = $this->report($template);
+        $layout = FreeformLayout::sanitize((array) $request->input('freeform'), $company->id, $report ? ReportFreeform::columns($report['columns']) : null);
+        $data = $report ? $this->reportPreview($report, $company) : $this->previewData($template->template_type, $company, $request->integer('document') ?: null);
 
         return response(app(FreeformRenderer::class)->render($layout, $data, $company, [], 'معاينة '.$template->name), 200, [
             'Content-Type' => 'application/pdf',
@@ -72,6 +82,9 @@ class FreeformTemplateController extends Controller
     public function preset(PrintTemplate $template): JsonResponse
     {
         abort_unless(FreeformTemplates::isFreeform($template), 404);
+        if ($report = $this->report($template)) {
+            return response()->json(FreeformLayout::sanitize(app(ReportFreeform::class)->preset($report['key'], $report['columns']), $template->company_id, ReportFreeform::columns($report['columns'])));
+        }
 
         return response()->json(FreeformLayout::sanitize(FreeformPresets::for($template->template_type), $template->company_id));
     }
@@ -107,6 +120,27 @@ class FreeformTemplateController extends Controller
         return response()->file($path, ['Content-Type' => 'font/ttf', 'Cache-Control' => 'public, max-age=2592000']);
     }
 
+    /** The report a template designs (its key, columns and a sample of it), or null for a document's template. */
+    protected function report(PrintTemplate $template): ?array
+    {
+        if (! ReportTemplates::isReportType($template->template_type)) {
+            return null;
+        }
+        $designs = app(ReportTemplates::class);
+        $key = ReportTemplates::keyOf($template);
+        $sample = $designs->sample($key);
+
+        return ['key' => $key, 'designs' => $designs, 'sample' => $sample, 'columns' => $designs->columnsOf($key, $template, $sample)];
+    }
+
+    /** The report's sample as the canvas and the PDF preview read a document. */
+    protected function reportPreview(array $report, Company $company): array
+    {
+        $table = $report['sample'] ?? ['title' => ReportTemplates::TITLES[$report['key']], 'subtitle' => '', 'columns' => $report['columns'], 'rows' => [], 'bold' => []];
+
+        return app(ReportFreeform::class)->data($table, $company) + ['source' => null];
+    }
+
     protected function previewData(string $kind, Company $company, ?int $documentId): array
     {
         $class = TemplateData::KINDS[$kind][1];
@@ -123,7 +157,8 @@ class FreeformTemplateController extends Controller
         $class = TemplateData::KINDS[$kind][1];
         $number = ['invoice' => 'invoice_number', 'quotation' => 'quotation_number', 'sales_order' => 'order_number', 'credit_note' => 'credit_note_number',
             'debit_note' => 'debit_note_number', 'receipt' => 'payment_number', 'payment' => 'payment_number', 'expense' => 'expense_number',
-            'revenue' => 'revenue_number', 'journal' => 'entry_number', 'purchase_invoice' => 'invoice_number', 'purchase_order' => 'order_number'][$kind];
+            'revenue' => 'revenue_number', 'journal' => 'entry_number', 'purchase_invoice' => 'invoice_number', 'purchase_order' => 'order_number'][$kind]
+            ?? (DocumentSharing::TYPES[$kind]['number'] ?? 'id');
 
         return $class::latest('id')->limit(30)->get(['id', $number])->map(fn ($d) => ['id' => $d->id, 'number' => $d->{$number}])->all();
     }

@@ -138,10 +138,11 @@ class Company extends Model
 
     /**
      * All settings of the company, cached (invalidated by CompanySetting events).
+     * Memoized: a page asks for settings hundreds of times; the cache store is read once per request.
      */
     public function cachedSettings(): array
     {
-        return Cache::remember(
+        return Cache::memo()->remember(
             static::settingsCacheKey($this->id),
             now()->addHours(6),
             fn () => CompanySetting::withoutGlobalScopes()
@@ -151,6 +152,12 @@ class Company extends Model
                 ->map(fn ($s) => ['value' => $s->value, 'type' => $s->type])
                 ->all()
         );
+    }
+
+    /** Drop the cached settings, and the copy this request holds. */
+    public static function forgetSettings(int $companyId): void
+    {
+        Cache::memo()->forget(static::settingsCacheKey($companyId));
     }
 
     public static function settingsCacheKey(int $companyId): string

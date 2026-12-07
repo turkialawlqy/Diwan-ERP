@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\Invoice;
 use App\Rules\TaxNumber;
 use App\Services\Accounting\DocumentPoster;
+use App\Services\Accounting\PartyGroupChange;
 use App\Services\Sales\CustomerStatement;
 use App\Services\Tax\TaxProfile;
 use Illuminate\Http\Request;
@@ -312,7 +313,16 @@ class CustomerController extends Controller
             $validated['address'] = implode(' - ', $parts);
         }
 
-        $client->update($validated);
+        // Another group may post to another receivables account: the customer's balance moves with him (PartyGroupChange).
+        DB::transaction(function () use ($client, $validated) {
+            $moves = array_key_exists('customer_group_id', $validated);
+            $groupId = $validated['customer_group_id'] ?? null;
+            unset($validated['customer_group_id']);
+            $client->update($validated);
+            if ($moves) {
+                app(PartyGroupChange::class)->move('customer', $client, $groupId ? (int) $groupId : null);
+            }
+        });
 
         if ($this->wantsJsonResponse($request)) {
             return response()->json([

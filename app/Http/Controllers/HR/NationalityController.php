@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\Nationality;
 use App\Services\TenantManager;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -56,7 +57,15 @@ class NationalityController extends Controller
 
     public function update(Request $request, Nationality $nationality)
     {
-        $nationality->update($this->validated($request, $nationality));
+        $data = $this->validated($request, $nationality);
+        DB::transaction(function () use ($nationality, $data) {
+            $old = $nationality->code;
+            $nationality->update($data);
+            // Employees carry the code: a corrected code is corrected on their files too.
+            if ($old !== $nationality->code) {
+                Employee::withTrashed()->where('nationality', $old)->update(['nationality' => $nationality->code]);
+            }
+        });
 
         return redirect()->route('hr.nationalities.index')->with('success', 'تم تحديث الجنسية');
     }

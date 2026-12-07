@@ -63,7 +63,7 @@ const statusLabel = computed(() => ({ pending: t('pdraft.pending'), completed: t
                     <tr v-if="!drafts.data.length"><td colspan="7" class="px-4 py-8 text-center text-slate-400">{{ $t('pdraft.empty') }}</td></tr>
                 </tbody>
             </table>
-            <Pagination :links="drafts.links" />
+            <Pagination :paginator="drafts" />
         </div>
     </AppLayout>
 </template>

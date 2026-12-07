@@ -15,7 +15,7 @@ class Employee extends Model
     use Auditable, BelongsToCompany, HasFactory, SoftDeletes;
 
     protected $fillable = [
-        'company_id', 'labour_cost_rate',
+        'company_id', 'labour_cost_rate', 'overtime_hourly_rate',
         'branch_id',
         'name',
         'national_id',

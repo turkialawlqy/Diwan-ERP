@@ -196,9 +196,16 @@ class FixedAssetController extends Controller
     {
         $validated = $request->validate(['month' => 'required|date_format:Y-m']);
 
-        $result = $depreciation->run(Carbon::createFromFormat('Y-m', $validated['month'])->endOfMonth());
+        // «!» starts from the first of the month: without it today's day (the 31st) overflows a shorter month into the next.
+        $result = $depreciation->run(Carbon::createFromFormat('!Y-m', $validated['month'])->endOfMonth());
 
-        return back()->with('success', "تم ترحيل إهلاك {$result['assets']} أصل بإجمالي ".number_format($result['amount'], 2));
+        $response = back()->with('success', "تم ترحيل إهلاك {$result['assets']} أصل بإجمالي ".number_format($result['amount'], 2));
+        if ($result['failed']) {
+            $first = $result['failed'][0];
+            $response->with('error', 'تعذّر إهلاك '.count($result['failed'])." أصل، أولها «{$first['asset']}»: {$first['error']}");
+        }
+
+        return $response;
     }
 
     public function dispose(Request $request, FixedAsset $asset, DepreciationService $depreciation)

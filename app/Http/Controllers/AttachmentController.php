@@ -10,13 +10,19 @@ use App\Models\EquipmentPreparation;
 use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\JournalEntry;
+use App\Models\LetterOfGuarantee;
 use App\Models\PaymentRequest;
+use App\Models\ProgressBilling;
+use App\Models\Project;
+use App\Models\ProjectClaim;
+use App\Models\ProjectVariation;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseReturn;
 use App\Models\Quotation;
 use App\Models\Revenue;
 use App\Models\SalesOrder;
+use App\Models\Subcontract;
 use App\Models\SupplierPayment;
 use App\Services\TenantManager;
 use Illuminate\Http\Request;
@@ -46,6 +52,18 @@ class AttachmentController extends Controller
         'customer-payment' => [CustomerPayment::class, 'sales.payments.view'],
         'supplier-payment' => [SupplierPayment::class, 'purchases.payments.view'],
         'purchase-return' => [PurchaseReturn::class, 'purchases.returns.view'],
+        // The project file: its own documents (filed by category) and those of its billings, subcontracts, variations, claims and guarantees.
+        'project' => [Project::class, 'projects.projects.view'],
+        'project-billing' => [ProgressBilling::class, 'projects.billings.view'],
+        'subcontract' => [Subcontract::class, 'projects.subcontracts.view'],
+        'project-variation' => [ProjectVariation::class, 'projects.projects.view'],
+        'project-claim' => [ProjectClaim::class, 'projects.projects.view'],
+        'guarantee' => [LetterOfGuarantee::class, 'projects.guarantees.view'],
+    ];
+
+    /** Folders a file may be filed under, per kind (the others take none). */
+    public const CATEGORIES = [
+        'project' => ['contract', 'drawings', 'specifications', 'correspondence', 'approvals', 'permits', 'handover', 'photos', 'other'],
     ];
 
     /** kind => permission that lets a user attach files while still writing such a document. */
@@ -86,19 +104,19 @@ class AttachmentController extends Controller
         $document = $this->document($request, $kind, $id);
 
         return response()->json(['data' => Attachment::where('attachable_type', $document->getMorphClass())->where('attachable_id', $document->getKey())
-            ->orderByDesc('id')->get(['id', 'original_name', 'mime', 'size', 'created_at'])
+            ->orderByDesc('id')->get(['id', 'original_name', 'mime', 'size', 'created_at', 'category'])
             ->map(fn ($a) => $a->toArray() + ['url' => route('attachments.download', $a->id)])]);
     }
 
     public function store(Request $request, string $kind, int $id)
     {
         $document = $this->document($request, $kind, $id);
-        $request->validate(['file' => 'required|file|max:'.self::MAX_KB.'|mimes:'.self::MIMES]);
+        $request->validate(['file' => 'required|file|max:'.self::MAX_KB.'|mimes:'.self::MIMES, 'category' => 'nullable|string|in:'.implode(',', self::CATEGORIES[$kind] ?? ['-'])]);
 
         $file = $request->file('file');
         $stored = FileController::storeForTenant($file, 'attachments');
         $attachment = Attachment::create([
-            'attachable_type' => $document->getMorphClass(), 'attachable_id' => $document->getKey(), 'path' => $stored['path'],
+            'attachable_type' => $document->getMorphClass(), 'attachable_id' => $document->getKey(), 'path' => $stored['path'], 'category' => $request->input('category') ?: null,
             'original_name' => mb_substr($file->getClientOriginalName(), 0, 255), 'mime' => $file->getClientMimeType(), 'size' => $file->getSize(), 'uploaded_by' => auth()->id(),
         ]);
 

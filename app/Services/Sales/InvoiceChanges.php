@@ -33,6 +33,7 @@ class InvoiceChanges
         'cheques' => 'شيك',
         'pos_orders' => 'طلب نقطة بيع',
         'progress_billings' => 'مستخلص مشروع',
+        'project_advances' => 'دفعة مقدمة لمشروع',
         'equipment_billings' => 'فوترة معدات',
         'bookings' => 'حجز',
         'work_orders' => 'أمر عمل',
@@ -102,7 +103,7 @@ class InvoiceChanges
 
         // Net quantity still out of stock per product / warehouse / batch (earlier edits returned theirs).
         // Returned on the invoice's own date (like its reversed entry) while that period is open.
-        $date = app(FiscalCalendar::class)->reversalDate($invoice->invoice_date, $invoice->company_id);
+        $date = app(FiscalCalendar::class)->reversalDate($invoice->invoice_date, $invoice->company_id, $invoice->branch_id ? (int) $invoice->branch_id : null);
         StockMovement::where('source_type', $invoice->getMorphClass())->where('source_id', $invoice->id)->get()
             ->groupBy(fn ($m) => $m->product_id.'|'.$m->warehouse_id.'|'.$m->batch_id)
             ->each(function ($moves) use ($invoice, $date) {
@@ -110,12 +111,22 @@ class InvoiceChanges
                 if ($net >= 0) {
                     return;
                 }
-                $out = $moves->filter(fn ($m) => (float) $m->quantity < 0);
-                $qty = abs($out->sum(fn ($m) => (float) $m->quantity));
+                // At the cost of the issue still standing (the latest ones): issues of earlier edits were returned already,
+                // and the entry reversed above carries the latest issue's cost.
+                $left = abs($net);
+                $cost = 0.0;
+                foreach ($moves->filter(fn ($m) => (float) $m->quantity < 0)->sortByDesc('id') as $move) {
+                    if ($left <= 0) {
+                        break;
+                    }
+                    $take = min($left, abs((float) $move->quantity));
+                    $cost += abs((float) $move->total_cost) * $take / abs((float) $move->quantity);
+                    $left -= $take;
+                }
                 $first = $moves->first();
                 $this->stock->receive([
                     'product_id' => $first->product_id, 'warehouse_id' => $first->warehouse_id, 'batch_id' => $first->batch_id,
-                    'quantity' => abs($net), 'unit_cost' => $qty > 0 ? abs($out->sum(fn ($m) => (float) $m->total_cost)) / $qty : 0,
+                    'quantity' => abs($net), 'unit_cost' => $cost / abs($net),
                     'type' => 'sale_cancel', 'date' => $date, 'source' => $invoice, 'reference' => $invoice->invoice_number,
                 ]);
             });

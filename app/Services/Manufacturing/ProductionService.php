@@ -3,6 +3,7 @@
 namespace App\Services\Manufacturing;
 
 use App\Models\Bom;
+use App\Models\Product;
 use App\Models\ProductionOrder;
 use App\Models\ProductionOrderMaterial;
 use App\Models\ProductionOrderOperation;
@@ -130,6 +131,8 @@ class ProductionService
             if (! $order->materials()->exists() && ! $order->operations()->exists()) {
                 throw ValidationException::withMessages(['order' => 'أمر الإنتاج بلا مواد ولا عمليات. اختر قائمة مواد أو مسار تشغيل.']);
             }
+            // An item kept at standard: the order carries the standard of the day it is released.
+            app(StandardCostService::class)->freeze($order);
             $order->update(['status' => 'released']);
 
             return $order;
@@ -152,7 +155,8 @@ class ProductionService
 
     // ------------------------------------------------------------------ materials
 
-    public function issueMaterial(ProductionOrder $order, ProductionOrderMaterial $material, float $quantity, ?string $date = null): float
+    /** @param  array<int, string>  $serials  of a serial-tracked component; none named: the oldest in the warehouse */
+    public function issueMaterial(ProductionOrder $order, ProductionOrderMaterial $material, float $quantity, ?string $date = null, array $serials = []): float
     {
         $quantity = round($quantity, 4);
         if ($quantity <= 0) {
@@ -160,44 +164,69 @@ class ProductionService
         }
         $date = Carbon::parse($date ?? now());
 
-        return DB::transaction(function () use ($order, $material, $quantity, $date) {
+        return DB::transaction(function () use ($order, $material, $quantity, $date, $serials) {
             $this->lock($order);
             $this->assertStatus($order, ['released', 'in_progress'], 'صرف المواد لأمر مُفرَج عنه أو قيد التنفيذ فقط.');
-            $this->lock($material);
-            $cost = round($this->stock->issue([
-                'product_id' => $material->product_id,
-                'warehouse_id' => $order->warehouse_id,
-                'quantity' => $quantity,
-                'type' => 'production_out',
-                'date' => $date,
-                'source' => $order,
-                'reference' => $order->order_number,
-            ]), 2);
-
-            $material->update(['issued_quantity' => (float) $material->issued_quantity + $quantity, 'cost' => (float) $material->cost + $cost]);
-            $order->update(['material_cost' => (float) $order->material_cost + $cost]);
-            $this->post($order, $date, "صرف مواد لأمر إنتاج {$order->order_number}", [['role' => 'wip', 'debit' => $cost], ['role' => 'inventory', 'credit' => $cost]]);
-            $this->started($order, $date);
+            $cost = $this->draw($order, $material, $quantity, $date, Product::findOrFail($material->product_id), $serials);
+            $this->issued($order, $cost, $date);
 
             return $cost;
         });
     }
 
+    /** One material out of stock and onto its line; the order's total and the entry are the caller's. */
+    protected function draw(ProductionOrder $order, ProductionOrderMaterial $material, float $quantity, Carbon $date, Product $product, array $serials = []): float
+    {
+        $this->lock($material);
+        $cost = round($this->stock->issue(Tracking::issue($product, (int) $order->warehouse_id, $quantity, $serials) + [
+            'product_id' => $material->product_id,
+            'warehouse_id' => $order->warehouse_id,
+            'quantity' => $quantity,
+            'type' => 'production_out',
+            'date' => $date,
+            'source' => $order,
+            'reference' => $order->order_number,
+        ]), 2);
+        $material->update(['issued_quantity' => (float) $material->issued_quantity + $quantity, 'cost' => (float) $material->cost + $cost]);
+
+        return $cost;
+    }
+
+    /** The cost of what was drawn goes on the order and into work in progress: one entry per issue. */
+    protected function issued(ProductionOrder $order, float $cost, Carbon $date): void
+    {
+        $order->update(['material_cost' => (float) $order->material_cost + $cost]);
+        $this->post($order, $date, "صرف مواد لأمر إنتاج {$order->order_number}", [['role' => 'wip', 'debit' => $cost], ['role' => 'inventory', 'credit' => $cost]]);
+        $this->started($order, $date);
+    }
+
     /** Issue whatever is still planned and not yet issued. */
     public function issueRemaining(ProductionOrder $order, ?string $date = null): float
     {
+        $date = Carbon::parse($date ?? now());
+
         return DB::transaction(function () use ($order, $date) {
             // Locked before reading what is left: a second click then finds nothing left to issue.
             $this->lock($order);
+            // Always in product order: two orders sharing components then lock them in the same sequence.
+            $materials = $order->materials()->orderBy('product_id')->orderBy('id')->get();
+            $products = Product::whereIn('id', $materials->pluck('product_id')->unique())->get()->keyBy('id');
             $total = 0.0;
-            foreach ($order->materials()->get() as $material) {
+            $drawn = false;
+            foreach ($materials as $material) {
                 $left = round((float) $material->planned_quantity - $material->netIssued(), 4);
                 if ($left > 0) {
-                    $total += $this->issueMaterial($order, $material, $left, $date);
+                    $this->assertStatus($order, ['released', 'in_progress'], 'صرف المواد لأمر مُفرَج عنه أو قيد التنفيذ فقط.');
+                    $total += $this->draw($order, $material, $left, $date, $products[$material->product_id] ?? Product::findOrFail($material->product_id));
+                    $drawn = true;
                 }
             }
+            // One entry for the whole issue, however many materials the order has.
+            if ($drawn) {
+                $this->issued($order, round($total, 2), $date);
+            }
 
-            return $total;
+            return round($total, 2);
         });
     }
 
@@ -215,8 +244,9 @@ class ProductionService
             }
             $unit = (float) $material->cost / max(0.0001, $material->netIssued());
             $cost = round($unit * $quantity, 2);
-            $this->stock->receive([
-                'product_id' => $material->product_id, 'warehouse_id' => $order->warehouse_id, 'quantity' => $quantity, 'unit_cost' => $unit,
+            // A batch goes back to the batch it left; serials back are the ones this order took.
+            $this->stock->receive(Tracking::returned(Product::findOrFail($material->product_id), $order, 'production_out') + [
+                'product_id' => $material->product_id, 'warehouse_id' => $order->warehouse_id, 'quantity' => $quantity, 'unit_cost' => $unit, 'total_cost' => $cost,
                 'type' => 'production_return', 'date' => $date, 'source' => $order, 'reference' => $order->order_number,
             ]);
             $material->update(['returned_quantity' => (float) $material->returned_quantity + $quantity, 'cost' => (float) $material->cost - $cost]);
@@ -281,7 +311,7 @@ class ProductionService
 
     // ------------------------------------------------------------------ finished goods
 
-    /** @param array{quantity:float, scrap_quantity?:float, scrap_abnormal?:bool, date?:?string, batch_number?:?string, notes?:?string} $data */
+    /** @param array{quantity:float, scrap_quantity?:float, scrap_abnormal?:bool, date?:?string, batch_number?:?string, serials?:array|string, notes?:?string} $data */
     public function receive(ProductionOrder $order, array $data): ProductionReceipt
     {
         $good = round((float) $data['quantity'], 4);
@@ -293,7 +323,8 @@ class ProductionService
 
         return DB::transaction(function () use ($order, $data, $good, $scrap, $date) {
             $this->lock($order);
-            $this->assertStatus($order, ['released', 'in_progress', 'completed'], 'استلام المنتج لأمر مُفرَج عنه أو قيد التنفيذ.');
+            $this->assertStatus($order, ['released', 'in_progress'], 'استلام المنتج لأمر مُفرَج عنه أو قيد التنفيذ.');
+            $this->assertCostToReceive($order, $good);
             $receipt = $order->receipts()->create([
                 'date' => $date->toDateString(), 'quantity' => $good, 'scrap_quantity' => $scrap,
                 'scrap_abnormal' => (bool) ($data['scrap_abnormal'] ?? false), 'status' => 'posted',
@@ -315,35 +346,57 @@ class ProductionService
                 return $receipt->refresh();
             }
 
-            return $this->postReceipt($receipt, $good, $scrap, (bool) $receipt->scrap_abnormal);
+            return $this->postReceipt($receipt, $good, $scrap, (bool) $receipt->scrap_abnormal, Tracking::clean($data['serials'] ?? []));
         });
     }
 
     /**
-     * Value and book a receipt: the share of the order's WIP that the received
-     * units represent goes to inventory; abnormal scrap is written off.
+     * Value and book a receipt. Every good unit of the order carries the same cost: what the order is expected to
+     * cost when finished (spent so far, plus the planned materials and operations still to come) over the good units
+     * it will give. Normal scrap is part of making the product, so the good units absorb it; abnormal scrap is
+     * costed like a unit and written off. The receipt that finishes the order takes whatever is left in WIP.
+     *
+     * @param  array<int, string>  $serials  of a serial-tracked product; none named: numbered after the order
      */
-    public function postReceipt(ProductionReceipt $receipt, float $good, float $scrap, bool $abnormal): ProductionReceipt
+    public function postReceipt(ProductionReceipt $receipt, float $good, float $scrap, bool $abnormal, array $serials = []): ProductionReceipt
     {
         $order = $this->lock($receipt->order()->firstOrFail());
+        $this->assertCostToReceive($order, $good);
         $date = Carbon::parse($receipt->date);
         $wip = max(0.0, $order->wipBalance());
-        $remaining = max($order->remainingQuantity(), $good + ($abnormal ? $scrap : 0));
-        $share = $remaining > 0 ? 1 / $remaining : 0;
 
-        $transfer = $good > 0 ? round($wip * $share * $good, 2) : 0.0;
-        $scrapCost = $abnormal && $scrap > 0 ? round($wip * $share * $scrap, 2) : 0.0;
-        // The last unit of the order takes whatever is left, so nothing stays behind through rounding.
-        if ($order->remainingQuantity() > 0 && $good >= $order->remainingQuantity() - 0.00005 && ! $scrapCost) {
-            $transfer = round($wip, 2);
+        // Good units the order will give in all: its quantity less the normal scrap so far (this receipt's included).
+        // Scrap reported on a receipt still at inspection counts already: those units are gone whatever the inspection says.
+        $normalScrap = (float) $order->receipts()->whereKeyNot($receipt->id)->whereIn('status', ['posted', 'pending_qc'])->where('scrap_abnormal', false)->sum('scrap_quantity') + ($abnormal ? 0.0 : $scrap);
+        $received = (float) $order->received_quantity;
+        $target = max(round((float) $order->quantity - $normalScrap, 4), round($received + $good, 4));
+        // Units made so far, good or written off: abnormal scrap is one of the units the order set out to make.
+        $made = $received + (float) $order->receipts()->whereKeyNot($receipt->id)->where('status', 'posted')->where('scrap_abnormal', true)->sum('scrap_quantity');
+        $making = $good + ($abnormal ? $scrap : 0.0);
+        $unitsLeft = max($target - $made, $making);
+        $costLeft = $wip + max(0.0, $this->estimateAtCompletion($order) - $order->accumulatedCost());
+        $unitCost = $unitsLeft > 0 ? $costLeft / $unitsLeft : 0.0;
+
+        $scrapCost = $abnormal && $scrap > 0 ? min($wip, round($unitCost * $scrap, 2)) : 0.0;
+        $transfer = $good > 0 ? min(round($wip - $scrapCost, 2), round($unitCost * $good, 2)) : 0.0;
+        $finishes = $good > 0 && $made + $making >= $target - 0.00005;
+        if ($finishes) {
+            $transfer = round($wip - $scrapCost, 2);
+        }
+        // Kept at standard: every unit, good or written off, leaves work in progress at the order's standard,
+        // whatever was spent; the difference stays there and becomes the variance when the order closes.
+        if ($order->atStandard()) {
+            $scrapCost = $abnormal && $scrap > 0 ? round((float) $order->standard_unit_cost * $scrap, 2) : 0.0;
+            $transfer = $good > 0 ? round((float) $order->standard_unit_cost * $good, 2) : 0.0;
         }
 
         $unit = $good > 0 ? round($transfer / $good, 4) : 0.0;
         if ($good > 0) {
-            $this->stock->receive([
+            $product = Product::findOrFail($order->product_id);
+            $this->stock->receive(Tracking::output($product, $order->order_number, $good, $receipt->batch_number, $serials) + [
                 'product_id' => $order->product_id, 'warehouse_id' => $order->output_warehouse_id ?: $order->warehouse_id, 'quantity' => $good, 'unit_cost' => $unit,
+                'total_cost' => $transfer, // the entry's amount exactly, whatever the rounding of the unit cost
                 'type' => 'production_in', 'date' => $date, 'source' => $order, 'reference' => $order->order_number,
-                'batch_number' => $receipt->batch_number,
             ]);
         }
 
@@ -361,13 +414,14 @@ class ProductionService
 
         $receipt->update(['quantity' => $good, 'scrap_quantity' => $scrap, 'scrap_abnormal' => $abnormal, 'unit_cost' => $unit, 'total_cost' => $transfer, 'status' => 'posted']);
 
-        $received = (float) $order->received_quantity + $good;
+        $received = $received + $good;
+        $done = $received >= $target - 0.00005;
         $order->update([
             'received_quantity' => $received,
             'scrap_quantity' => (float) $order->scrap_quantity + $scrap,
             'transferred_cost' => (float) $order->transferred_cost + $transfer + $scrapCost,
-            'status' => $received >= (float) $order->quantity - 0.00005 ? 'completed' : 'in_progress',
-            'actual_end' => $received >= (float) $order->quantity - 0.00005 ? $date->toDateString() : null,
+            'status' => $done ? 'completed' : 'in_progress',
+            'actual_end' => $done ? $date->toDateString() : null,
         ]);
 
         return $receipt->refresh();
@@ -392,7 +446,12 @@ class ProductionService
                     ? [['role' => 'production_variance', 'debit' => $left], ['role' => 'wip', 'credit' => $left]]
                     : [['role' => 'wip', 'debit' => abs($left)], ['role' => 'production_variance', 'credit' => abs($left)]]);
             }
-            $order->update(['variance' => (float) $order->variance + $left, 'status' => 'closed', 'actual_end' => $order->actual_end ?? $date->toDateString()]);
+            $causes = [];
+            if ($order->atStandard()) {
+                $parts = app(StandardCostService::class)->analyse($order, $left);
+                $causes = ['variance_material_price' => $parts['material_price'], 'variance_material_usage' => $parts['material_usage'], 'variance_conversion' => $parts['conversion'], 'variance_other' => $parts['other']];
+            }
+            $order->update($causes + ['variance' => (float) $order->variance + $left, 'status' => 'closed', 'actual_end' => $order->actual_end ?? $date->toDateString()]);
 
             return $order;
         });
@@ -419,6 +478,39 @@ class ProductionService
     {
         if ($order->status === 'released') {
             $order->update(['status' => 'in_progress', 'actual_start' => $order->actual_start ?? $date->toDateString()]);
+        }
+    }
+
+    /**
+     * What the order will have cost when finished: the materials issued plus those still planned (at today's
+     * cost) and each operation at the larger of its plan and what was logged.
+     */
+    public function estimateAtCompletion(ProductionOrder $order): float
+    {
+        $materials = 0.0;
+        foreach ($order->materials()->with('product:id,average_cost,purchase_price')->get() as $m) {
+            // Still to be issued; what was issued and sent back is not expected again.
+            $left = max(0.0, (float) $m->planned_quantity - (float) $m->issued_quantity);
+            $materials += (float) $m->cost + $left * ((float) $m->product?->average_cost ?: (float) $m->product?->purchase_price);
+        }
+        $conversion = 0.0;
+        foreach ($order->operations()->with('workCenter:id,labour_rate_per_hour,overhead_rate_per_hour')->get() as $op) {
+            $planned = (float) $op->planned_minutes / 60 * ((float) $op->workCenter?->labour_rate_per_hour + (float) $op->workCenter?->overhead_rate_per_hour);
+            $conversion += max((float) $op->labour_cost + (float) $op->overhead_cost, $planned);
+        }
+
+        // Time logged without naming an operation is taken as part of the planned operations, not on top of them.
+        return round($materials + max($conversion, (float) $order->labour_cost + (float) $order->overhead_cost), 2);
+    }
+
+    /** Finished goods never enter stock at no cost: nothing spent on the order yet, or all of it already transferred. */
+    protected function assertCostToReceive(ProductionOrder $order, float $good): void
+    {
+        // An order at standard always has a cost for its units.
+        if ($good > 0 && ! $order->atStandard() && $order->wipBalance() <= 0) {
+            throw ValidationException::withMessages(['quantity' => $order->accumulatedCost() > 0
+                ? 'تكلفة الأمر حُوِّلت كلها إلى المخزون مع الكميات المستلمة. للإنتاج الإضافي أنشئ أمر إنتاج جديداً.'
+                : 'لا تكلفة مسجلة على الأمر بعد. اصرف المواد أو سجّل وقت التشغيل قبل استلام المنتج.']);
         }
     }
 

@@ -31,6 +31,6 @@ const money = (v) => Number(v || 0).toLocaleString('en-US', { minimumFractionDig
                 </tbody>
             </table>
         </div>
-        <Pagination :links="periods.links" class="mt-4" />
+        <Pagination :paginator="periods" class="mt-4" />
     </AppLayout>
 </template>

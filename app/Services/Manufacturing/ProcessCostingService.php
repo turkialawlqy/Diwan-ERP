@@ -4,6 +4,7 @@ namespace App\Services\Manufacturing;
 
 use App\Models\ProcessCostPeriod;
 use App\Models\ProcessStage;
+use App\Models\Product;
 use App\Models\WorkCenter;
 use App\Services\Accounting\PostingService;
 use App\Services\Inventory\StockService;
@@ -26,16 +27,20 @@ class ProcessCostingService
 
     public function openPeriod(ProcessStage $stage, string $from, string $to): ProcessCostPeriod
     {
-        if (ProcessCostPeriod::where('process_stage_id', $stage->id)->where('status', 'open')->exists()) {
-            throw ValidationException::withMessages(['stage' => 'للمرحلة فترة مفتوحة بالفعل. أغلقها أولاً.']);
-        }
-        $previous = ProcessCostPeriod::where('process_stage_id', $stage->id)->where('status', 'closed')->orderByDesc('date_to')->first();
+        return DB::transaction(function () use ($stage, $from, $to) {
+            // The stage row is the gate: two requests opening a period go one after the other.
+            ProcessStage::whereKey($stage->id)->lockForUpdate()->first();
+            if (ProcessCostPeriod::where('process_stage_id', $stage->id)->where('status', 'open')->exists()) {
+                throw ValidationException::withMessages(['stage' => 'للمرحلة فترة مفتوحة بالفعل. أغلقها أولاً.']);
+            }
+            $previous = ProcessCostPeriod::where('process_stage_id', $stage->id)->where('status', 'closed')->orderByDesc('date_to')->first();
 
-        return ProcessCostPeriod::create([
-            'process_stage_id' => $stage->id, 'date_from' => $from, 'date_to' => $to, 'status' => 'open', 'created_by' => auth()->id(),
-            'units_opening_wip' => $previous?->units_closing_wip ?? 0,
-            'opening_ti' => $previous?->closing_ti ?? 0, 'opening_mat' => $previous?->closing_mat ?? 0, 'opening_conv' => $previous?->closing_conv ?? 0,
-        ]);
+            return ProcessCostPeriod::create([
+                'process_stage_id' => $stage->id, 'date_from' => $from, 'date_to' => $to, 'status' => 'open', 'created_by' => auth()->id(),
+                'units_opening_wip' => $previous?->units_closing_wip ?? 0,
+                'opening_ti' => $previous?->closing_ti ?? 0, 'opening_mat' => $previous?->closing_mat ?? 0, 'opening_conv' => $previous?->closing_conv ?? 0,
+            ]);
+        });
     }
 
     /** @param array<int, array{product_id:int, quantity:float}> $lines */
@@ -46,9 +51,10 @@ class ProcessCostingService
         $date = Carbon::parse($period->date_to);
 
         return DB::transaction(function () use ($period, $stage, $lines, $date) {
+            $this->lock($period);
             $cost = 0.0;
             foreach ($lines as $l) {
-                $cost += $this->stock->issue([
+                $cost += $this->stock->issue(Tracking::issue(Product::findOrFail($l['product_id']), (int) $stage->warehouse_id, (float) $l['quantity']) + [
                     'product_id' => $l['product_id'], 'warehouse_id' => $stage->warehouse_id, 'quantity' => $l['quantity'],
                     'type' => 'process_out', 'date' => $date, 'source' => $period, 'reference' => $stage->code,
                 ]);
@@ -76,6 +82,7 @@ class ProcessCostingService
         }
 
         return DB::transaction(function () use ($period, $wc, $labour, $overhead) {
+            $this->lock($period);
             $lines = [['role' => 'wip', 'debit' => $labour + $overhead]];
             if ($labour > 0) {
                 $lines[] = ['role' => 'applied_labour', 'credit' => $labour];
@@ -116,6 +123,7 @@ class ProcessCostingService
         }
 
         return DB::transaction(function () use ($period, $stage, $in, $completed, $closing, $matPct, $convPct, $final) {
+            $this->lock($period);
             $eu = ['ti' => $completed + $closing, 'mat' => $completed + $closing * $matPct, 'conv' => $completed + $closing * $convPct];
             $update = [
                 'units_started' => $in['units_started'], 'units_completed' => $completed, 'units_closing_wip' => $closing,
@@ -138,15 +146,15 @@ class ProcessCostingService
 
             if ($final) {
                 if ($completed > 0) {
-                    $this->stock->receive([
-                        'product_id' => $stage->product_id, 'warehouse_id' => $stage->warehouse_id, 'quantity' => $completed, 'unit_cost' => $out / $completed,
+                    $this->stock->receive(Tracking::output(Product::findOrFail($stage->product_id), $stage->code.'-'.Carbon::parse($period->date_to)->format('Ymd'), $completed) + [
+                        'product_id' => $stage->product_id, 'warehouse_id' => $stage->warehouse_id, 'quantity' => $completed, 'unit_cost' => $out / $completed, 'total_cost' => $out,
                         'type' => 'process_in', 'date' => Carbon::parse($period->date_to), 'source' => $period, 'reference' => $stage->code,
                     ]);
                     $this->posting->post(['date' => Carbon::parse($period->date_to), 'description' => "إنتاج تام من مرحلة {$stage->name}", 'source' => $period, 'lines' => [['role' => 'inventory', 'debit' => $out], ['role' => 'wip', 'credit' => $out]]]);
                 }
             } else {
                 $nextStage = ProcessStage::where('previous_stage_id', $stage->id)->first();
-                $nextPeriod = ProcessCostPeriod::where('process_stage_id', $nextStage->id)->where('status', 'open')->first();
+                $nextPeriod = ProcessCostPeriod::where('process_stage_id', $nextStage->id)->where('status', 'open')->lockForUpdate()->first();
                 $nextPeriod->update(['added_ti' => (float) $nextPeriod->added_ti + $out]);
             }
 
@@ -159,5 +167,14 @@ class ProcessCostingService
         if ($period->status !== 'open') {
             throw ValidationException::withMessages(['period' => 'الفترة مغلقة.']);
         }
+    }
+
+    /** The period as it is now, held until the change commits: concurrent issues add up, and a second "close" finds it closed. */
+    protected function lock(ProcessCostPeriod $period): ProcessCostPeriod
+    {
+        $period->setRawAttributes($period->newQueryWithoutScopes()->whereKey($period->getKey())->lockForUpdate()->firstOrFail()->getAttributes(), true);
+        $this->assertOpen($period);
+
+        return $period;
     }
 }

@@ -13,9 +13,9 @@ class QcInspection extends Model
 {
     use Auditable, BelongsToCompany, BranchScoped;
 
-    protected $fillable = ['company_id', 'branch_id', 'inspection_number', 'qc_plan_id', 'product_id', 'source_type', 'source_id', 'inspection_date', 'inspected_quantity', 'accepted_quantity', 'rejected_quantity', 'rework_quantity', 'result', 'disposition', 'results', 'inspector_id', 'notes'];
+    protected $fillable = ['company_id', 'branch_id', 'inspection_number', 'qc_plan_id', 'product_id', 'source_type', 'source_id', 'inspection_date', 'inspected_quantity', 'accepted_quantity', 'rejected_quantity', 'rework_quantity', 'result', 'disposition', 'rework_operation_id', 'return_value', 'results', 'inspector_id', 'notes'];
 
-    protected $casts = ['inspection_date' => 'date', 'inspected_quantity' => 'decimal:4', 'accepted_quantity' => 'decimal:4', 'rejected_quantity' => 'decimal:4', 'rework_quantity' => 'decimal:4', 'results' => 'array'];
+    protected $casts = ['inspection_date' => 'date', 'inspected_quantity' => 'decimal:4', 'accepted_quantity' => 'decimal:4', 'rejected_quantity' => 'decimal:4', 'rework_quantity' => 'decimal:4', 'return_value' => 'decimal:2', 'results' => 'array'];
 
     public function plan(): BelongsTo
     {

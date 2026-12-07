@@ -80,18 +80,18 @@ class CommissionCalculator
         if (! $row['employee_id']) {
             throw ValidationException::withMessages(['user' => 'المستخدم غير مرتبط بموظف؛ اربطه من بطاقة الموظف ليدخل في الرواتب.']);
         }
-        $payroll = Payroll::where('year', $year)->where('month', $month)->first();
-        if ($payroll && $payroll->status !== 'draft') {
+        if (Payroll::closedFor($year, $month, (int) $row['employee_id'])) {
             throw ValidationException::withMessages(['user' => 'مسير هذا الشهر معتمد؛ سجّل العمولة في الشهر التالي.']);
         }
 
-        return DB::transaction(function () use ($row, $year, $month, $payroll) {
+        return DB::transaction(function () use ($row, $year, $month) {
             $adjustment = EmployeeAdjustment::create([
                 'employee_id' => $row['employee_id'], 'year' => $year, 'month' => $month, 'type' => 'commission', 'amount' => $row['total'],
                 'description' => sprintf('عمولة مبيعات %02d/%d — صافي المبيعات %s', $month, $year, number_format($row['net'], 2, '.', '')), 'created_by' => auth()->id(),
             ]);
-            if ($payroll) {
-                app(PayrollService::class)->recalculate($payroll);
+            // The draft run that pays the employee (the company's, or his branch's) takes the commission in.
+            foreach (Payroll::where('year', $year)->where('month', $month)->where('status', 'draft')->get() as $payroll) {
+                app(PayrollService::class)->recalculateEmployee($payroll, (int) $row['employee_id']);
             }
 
             return CommissionPosting::create(['user_id' => $row['user_id'], 'year' => $year, 'month' => $month, 'amount' => $row['total'], 'employee_adjustment_id' => $adjustment->id]);

@@ -1,4 +1,5 @@
 <script setup>
+import { vFloatMenu } from '@/directives/floatMenu';
 import { useI18n } from 'vue-i18n';
 import PageHeader from '@/Components/UI/PageHeader.vue';
 import ImportButton from '@/Components/UI/ImportButton.vue';
@@ -344,7 +345,7 @@ const formatCurrency = (val) => {
 
                                             <div 
                                                 v-if="activeMenu === c.id"
-                                                class="absolute end-0 top-8 w-44 bg-white rounded-xl shadow-lg border border-slate-100 py-1.5 z-30 animate-in fade-in zoom-in-95 duration-100 text-xs font-medium text-slate-700"
+                                                v-float-menu class="fixed end-0 top-8 w-44 bg-white rounded-xl shadow-lg border border-slate-100 py-1.5 z-30 animate-in fade-in zoom-in-95 duration-100 text-xs font-medium text-slate-700"
                                             >
                                                 <button 
                                                     @click="openViewModal(c); closeMenu()"

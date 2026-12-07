@@ -499,5 +499,8 @@
     "الحساب الافتراضي": "Default account",
     "كل التقارير": "All reports",
     "مركز التكلفة (اختياري)": "Cost center (optional)",
-    "عقد تأجير معدات": "Equipment rental contract"
+    "عقد تأجير معدات": "Equipment rental contract",
+    "مجموعات الموردين": "Supplier groups",
+    "مجموعة موردين جديدة": "New supplier group",
+    "الذمم الدائنة العامة": "General accounts payable"
 }

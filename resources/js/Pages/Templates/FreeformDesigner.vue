@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import axios from 'axios';
+import { useI18n } from 'vue-i18n';
 import QRCode from 'qrcode';
 import FreeformElement from '@/Components/Freeform/FreeformElement.vue';
 import ElementProps from '@/Components/Freeform/ElementProps.vue';
@@ -17,8 +18,11 @@ import { MM, newElement, newId, onPage, rowsPerPage } from '@/Components/Freefor
 const props = defineProps({
     template: Object, layout: Object, catalogue: Object, documents: Array, preview: Object,
     fonts: Array, papers: Object, logo: String, kinds: Object,
+    // Set when the template is the print design of a report (its table is the report's rows).
+    report: { type: Object, default: null },
 });
 
+const { t } = useI18n();
 const name = ref(props.template.name);
 const layout = reactive(JSON.parse(JSON.stringify(props.layout)));
 const data = ref(props.preview);
@@ -55,7 +59,12 @@ onMounted(() => {
 });
 
 // ---------------------------------------------------------------- preview data
-const table = computed(() => layout.elements.find((e) => e.type === 'table'));
+const table = computed(() => layout.elements.find((e) => e.type === 'table' && e.pages !== 'summary'));
+// The closing page (cover sheet / summary by section): its own elements and what repeats on every page, except the items table.
+const hasSummary = computed(() => layout.elements.some((e) => e.pages === 'summary'));
+const onSummary = computed(() => previewPage.value === 'summary' && hasSummary.value);
+const pageTotal = computed(() => chunks.value.length + (hasSummary.value ? 1 : 0));
+const rowsOf = (el) => (el.pages === 'summary' ? (data.value?.summary || []) : rows.value);
 const chunks = computed(() => {
     const items = data.value?.items || [];
     if (!table.value || !items.length) return [items];
@@ -66,13 +75,15 @@ const chunks = computed(() => {
 });
 const pageIndex = computed(() => (previewPage.value === 'last' ? chunks.value.length - 1 : 0));
 const rows = computed(() => chunks.value[pageIndex.value] || []);
-const fields = computed(() => ({ ...(data.value?.fields || {}), 'page.number': String(pageIndex.value + 1), 'page.total': String(chunks.value.length) }));
+const fields = computed(() => ({ ...(data.value?.fields || {}), 'page.number': String(onSummary.value ? pageTotal.value : pageIndex.value + 1), 'page.total': String(pageTotal.value) }));
 watch(() => data.value?.qr, async (qr) => { qrUrl.value = qr ? await QRCode.toDataURL(qr, { margin: 0, width: 300 }) : null; }, { immediate: true });
 const loadDocument = async () => {
     const { data: d } = await axios.get(route('templates.data', props.template.id), { params: { document: documentId.value || undefined } });
     data.value = d;
 };
-const visible = (el) => showFields.value || onPage(el.pages, pageIndex.value, chunks.value.length);
+const visible = (el) => (onSummary.value
+    ? el.pages === 'summary' || (el.pages === 'all' && el.type !== 'table')
+    : el.pages !== 'summary' && (showFields.value || onPage(el.pages, pageIndex.value, chunks.value.length)));
 
 // ---------------------------------------------------------------- history
 const history = ref([JSON.stringify(layout)]);
@@ -114,6 +125,12 @@ const add = (type, extra = {}) => {
     addOffset = (addOffset + 6) % 36;
     const el = newElement(type, { x: 20 + addOffset, y: 20 + addOffset }, extra);
     if (type === 'table') { el.x = 10; el.w = page.value.width - 20; }
+    // A report's table shows the report's own columns.
+    if (type === 'table' && props.catalogue.is_report) {
+        el.columns = props.catalogue.columns.map((c) => ({ key: c.key, label: c.label, label_en: '', width: c.align === 'right' ? 22 : 13, align: c.align }));
+        el.row_lines = true;
+        el.total_bg = '#eef2f7';
+    }
     layout.elements.push(el);
     selected.value = [el.id];
 };
@@ -319,6 +336,8 @@ const startOver = async () => {
     selected.value = [];
 };
 const clearAll = () => { if (confirm('حذف كل العناصر والبدء بصفحة فارغة؟')) { layout.elements = []; selected.value = []; } };
+// A report's design: the other way of designing it, and back to the standard print.
+const resetReport = () => { if (window.confirm(t('rtpl.confirm_reset', { n: props.report.title }))) router.delete(route('templates.reports.reset', props.template.id)); };
 const setDefault = () => router.post(route('templates.default', props.template.id), {}, { preserveScroll: true, onSuccess: () => flash('أصبح هذا القالب هو المستخدم في الطباعة') });
 let flashTimer = null;
 const flash = (text, error = false) => { message.value = { text, error }; clearTimeout(flashTimer); flashTimer = setTimeout(() => { message.value = null; }, 3500); };
@@ -336,7 +355,11 @@ const typeLabel = { text: 'نص', box: 'مستطيل', line: 'خط', image: 'ص�
             <Link :href="route('templates.index')" class="px-3 py-2 rounded-xl border border-slate-200 font-bold">→ القوالب</Link>
             <input v-model="name" aria-label="اسم القالب" class="rounded-xl border-slate-200 text-sm font-bold w-56" />
             <span class="px-2 py-1 rounded-lg bg-slate-100 text-slate-600 font-bold">{{ catalogue.label }}</span>
-            <span v-if="template.is_default" class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-bold">مستخدم في الطباعة</span>
+            <template v-if="report">
+                <span class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-bold">{{ $t('rtpl.free_design') }}</span>
+                <button type="button" @click="resetReport" class="px-3 py-2 rounded-xl border border-rose-200 text-rose-600 font-bold">{{ $t('rtpl.reset') }}</button>
+            </template>
+            <span v-else-if="template.is_default" class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-bold">مستخدم في الطباعة</span>
             <button v-else type="button" @click="setDefault" class="px-3 py-2 rounded-xl border border-emerald-200 text-emerald-700 font-bold">استخدامه في الطباعة</button>
             <div class="flex-1"></div>
             <button type="button" @click="undo" :disabled="cursor === 0" class="px-3 py-2 rounded-xl border border-slate-200 font-bold disabled:opacity-30" title="Ctrl+Z">↶ تراجع</button>
@@ -373,7 +396,7 @@ const typeLabel = { text: 'نص', box: 'مستطيل', line: 'خط', image: 'ص�
                                 <span class="w-12 shrink-0 text-[10px] text-slate-400">{{ typeLabel[el.type] }}</span>
                                 <span class="truncate flex-1">{{ el.name || el.content || el.id }}</span>
                                 <span v-if="el.locked" title="مقفل">🔒</span>
-                                <span v-if="el.pages !== 'all'" class="text-[10px] text-amber-600">{{ { first: 'أولى', last: 'أخيرة', not_first: '≠أولى', not_last: '≠أخيرة' }[el.pages] }}</span>
+                                <span v-if="el.pages !== 'all'" class="text-[10px] text-amber-600">{{ { first: 'أولى', last: 'أخيرة', not_first: '≠أولى', not_last: '≠أخيرة', summary: 'ملخص' }[el.pages] }}</span>
                             </button>
                         </li>
                     </ul>
@@ -386,7 +409,7 @@ const typeLabel = { text: 'نص', box: 'مستطيل', line: 'خط', image: 'ص�
                     <div class="mx-auto relative" :style="canvasSize">
                         <div ref="pageEl" class="absolute top-0 left-0 bg-white shadow-xl" :style="{ width: `${page.width}mm`, height: `${page.height}mm`, transform: `scale(${zoom})`, transformOrigin: 'top left', ...gridStyle }" @pointerdown.self="selected = []">
                             <img v-if="page.background.src" :src="imageUrl(page.background.src)" alt="" class="absolute inset-0 w-full h-full pointer-events-none select-none" :style="{ opacity: page.background.opacity }" draggable="false" />
-                            <FreeformElement v-for="el in layout.elements" :key="el.id" :data-el="el.id" :data-type="el.type" :el="el" :fields="fields" :rows="rows" :labels="labels" :page-font="page.font" :logo="logo" :qr="qrUrl" :image-url="imageUrl"
+                            <FreeformElement v-for="el in layout.elements" :key="el.id" :data-el="el.id" :data-type="el.type" :el="el" :fields="fields" :rows="rowsOf(el)" :labels="labels" :page-font="page.font" :logo="logo" :qr="qrUrl" :image-url="imageUrl"
                                 :class="['select-none', el.locked ? 'cursor-default' : 'cursor-move', selected.includes(el.id) ? '' : 'hover:outline hover:outline-1 hover:outline-indigo-300']"
                                 :style="{ opacity: visible(el) ? 1 : 0.2 }" @pointerdown.stop="onElementDown($event, el)" />
                             <!-- Selection -->
@@ -460,6 +483,7 @@ const typeLabel = { text: 'نص', box: 'مستطيل', line: 'خط', image: 'ص�
                         <div class="flex gap-2" role="radiogroup" aria-label="الصفحة المعروضة">
                             <button type="button" role="radio" :aria-checked="previewPage === 'first'" @click="previewPage = 'first'" :class="['flex-1 py-1.5 rounded-lg border font-bold', previewPage === 'first' ? 'bg-slate-800 text-white' : 'border-slate-200']">الصفحة الأولى</button>
                             <button type="button" role="radio" :aria-checked="previewPage === 'last'" @click="previewPage = 'last'" :class="['flex-1 py-1.5 rounded-lg border font-bold', previewPage === 'last' ? 'bg-slate-800 text-white' : 'border-slate-200']">الأخيرة ({{ chunks.length }})</button>
+                            <button v-if="hasSummary" type="button" role="radio" :aria-checked="previewPage === 'summary'" @click="previewPage = 'summary'" data-preview-summary :class="['flex-1 py-1.5 rounded-lg border font-bold', previewPage === 'summary' ? 'bg-slate-800 text-white' : 'border-slate-200']">الملخص</button>
                         </div>
                         <label class="flex items-center gap-2"><input v-model="showFields" type="checkbox" class="rounded border-slate-300" /> عرض أسماء الحقول بدل القيم</label>
                     </section>

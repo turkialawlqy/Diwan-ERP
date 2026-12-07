@@ -14,6 +14,7 @@ use App\Services\Accounting\AccountMap;
 use App\Services\Accounting\BudgetService;
 use App\Services\Accounting\DimensionPolicy;
 use App\Services\Accounting\DocumentPoster;
+use App\Services\Accounting\FiscalCalendar;
 use App\Services\ActiveBranch;
 use App\Services\Finance\PaymentRequestService;
 use App\Services\Tax\TaxProfile;
@@ -130,6 +131,9 @@ class ExpenseController extends Controller
         $expense = DB::transaction(function () use ($validated, $tax, $total, $replace, $requests, $requestId) {
             // Editing: undo the old voucher (entry and box balance), keep its record and number.
             if ($replace) {
+                if (app(FiscalCalendar::class)->closedFor($replace->expense_date, (int) $replace->company_id, $replace->branch_id)) {
+                    throw ValidationException::withMessages(['expense_date' => 'السند في فترة محاسبية مقفلة: لا يُعدَّل ولا يُحذف. سجّل سندًا مقابلًا في الفترة الحالية.']);
+                }
                 $this->undo($replace, 'تعديل سند رقم '.$replace->expense_number);
             }
             $expenseNumber = $replace?->expense_number ?? $this->nextNumber('expense', $validated['expense_date'] ?? null);
@@ -179,6 +183,10 @@ class ExpenseController extends Controller
 
     public function destroy(Expense $expense)
     {
+        // A closed period keeps its vouchers: the VAT return of that period is read from them.
+        if (app(FiscalCalendar::class)->closedFor($expense->expense_date, (int) $expense->company_id, $expense->branch_id)) {
+            return back()->with('error', 'السند في فترة محاسبية مقفلة: لا يُعدَّل ولا يُحذف. سجّل سندًا مقابلًا في الفترة الحالية.');
+        }
         // Cancelling a voucher reverses its journal entry; the audit log keeps the record.
         DB::transaction(function () use ($expense) {
             $this->undo($expense, 'إلغاء سند رقم '.$expense->expense_number);

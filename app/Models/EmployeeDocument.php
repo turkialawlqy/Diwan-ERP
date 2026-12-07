@@ -11,6 +11,8 @@ class EmployeeDocument extends Model
 {
     use Auditable, BelongsToCompany;
 
+    public const TYPES = ['iqama', 'passport', 'visa', 'exit_reentry_visa', 'work_permit', 'contract', 'medical_insurance', 'driving_license', 'certificate', 'other'];
+
     protected $fillable = ['company_id', 'employee_id', 'type', 'number', 'issue_date', 'expiry_date', 'file_path', 'notes'];
 
     protected $casts = ['issue_date' => 'date', 'expiry_date' => 'date'];

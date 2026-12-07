@@ -311,21 +311,12 @@ class InvoiceController extends Controller
         $company = $tenantManager->getCompany();
         $zatcaPhase = ZatcaService::getActivePhase($invoice->company_id);
 
-        $templates = PrintTemplate::where('company_id', $invoice->company_id)
-            ->orWhereNull('company_id')
-            ->get();
-
-        $selectedTemplateId = $request->input('template_id');
-        $template = null;
-        if ($selectedTemplateId) {
-            $template = $templates->firstWhere('id', (int) $selectedTemplateId);
-        }
-        if (! $template) {
-            $template = $templates->where('template_type', 'invoice')->where('is_default', true)->first(fn ($t) => FreeformTemplates::isFreeform($t))
-                ?? $templates->where('template_type', 'invoice_a4')->where('is_default', true)->first()
-                ?? $templates->firstWhere('template_type', 'invoice_a4')
-                ?? $templates->first();
-        }
+        // The invoice prints with a design of the company (the one asked for, else its default), else the built-in one.
+        $templates = PrintTemplate::where('company_id', $invoice->company_id)->where('template_type', 'invoice')->get()
+            ->filter(fn ($t) => FreeformTemplates::isFreeform($t))->values();
+        $template = $templates->firstWhere('id', (int) $request->input('template_id'))
+            ?? $templates->firstWhere('is_default', true)
+            ?? $templates->first();
 
         return Inertia::render('Sales/Invoices/Show', [
             'invoice' => $invoice,
@@ -349,30 +340,8 @@ class InvoiceController extends Controller
             abort(403, 'غير مصرح لك بالوصول إلى هذه الفاتورة.');
         }
 
-        $invoice->load(['customer', 'branch', 'items', 'user', 'company']);
-        $company = $tenantManager->getCompany();
-
-        $templates = PrintTemplate::where('company_id', $invoice->company_id)
-            ->orWhereNull('company_id')
-            ->get();
-
-        $selectedTemplateId = $request->input('template_id');
-        $template = null;
-        if ($selectedTemplateId) {
-            $template = $templates->firstWhere('id', (int) $selectedTemplateId);
-        }
-        if (! $template) {
-            $template = $templates->where('template_type', 'invoice_a4')->where('is_default', true)->first()
-                ?? $templates->firstWhere('template_type', 'invoice_a4')
-                ?? $templates->first();
-        }
-
-        return Inertia::render('Sales/Invoices/Print', [
-            'invoice' => $invoice,
-            'company' => $company,
-            'template' => $template,
-            'templates' => $templates,
-        ]);
+        // The printout is the designed PDF.
+        return redirect()->route('documents.pdf', array_filter(['type' => 'invoice', 'id' => $invoice->id, 'template' => $request->integer('template_id') ?: null]));
     }
 
     /**

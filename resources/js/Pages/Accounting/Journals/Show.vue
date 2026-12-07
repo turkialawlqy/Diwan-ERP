@@ -25,7 +25,7 @@ const formatCurrency = (val) => {
 };
 
 const printVoucher = () => {
-    window.print();
+    window.open(route('documents.pdf', { type: 'journal', id: props.entry.id }), '_blank');
 };
 
 const statusLabels = { draft: 'مسودة (غير مرحّل)', posted: 'مرحّل ومعتمد', reversed: 'معكوس' };

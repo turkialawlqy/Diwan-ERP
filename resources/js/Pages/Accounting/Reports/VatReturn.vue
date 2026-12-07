@@ -13,7 +13,6 @@ const props = defineProps({ report: Object, filters: Object, byBranch: { type: A
 // The ZATCA form is Saudi; every company also gets the summary per branch / country.
 const saudi = computed(() => (usePage().props.tenant?.countries || ['SA']).includes('SA'));
 const multi = computed(() => props.byBranch.length > 1 || props.byBranch.some((b) => b.country !== 'SA'));
-const printPage = () => window.print();
 const settle = () => {
     if (confirm(t('a_vat.confirm_settle'))) {
         router.post(route('accounting.reports.vat-return.settle'), { start_date: props.filters.start_date, end_date: props.filters.end_date });
@@ -30,8 +29,7 @@ const cancelSettlement = () => {
         <PageHeader :title="$t('a_vat.vat_return')" :subtitle="$t('a_rep.period_range', { from: filters.start_date, to: filters.end_date })" :crumbs="[{ label: 'المحاسبة' }, { label: 'إقرار الضريبة' }]">
             <template #actions>
                 <button v-if="!settlement.settlement && $can('accounting.vat_return.settle')" @click="settle" data-settle class="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">{{ $t('a_vat.settle_the_return') }}</button>
-                <button @click="printPage" class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold">{{ $t('ui.print') }}</button>
-                <ExportButtons report="vat-return" :params="{ start_date: filters.start_date, end_date: filters.end_date }" permission="accounting.vat_return.export" />
+                <ExportButtons :printable="true" report="vat-return" :params="{ start_date: filters.start_date, end_date: filters.end_date }" permission="accounting.vat_return.export" />
             </template>
         </PageHeader>
         <DateRangeFilter route-name="accounting.reports.vat-return" :filters="filters" />

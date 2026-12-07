@@ -39,7 +39,7 @@ function Check($ok, $what) {
 # cmd /c ""<bat>" /local < NUL": the pause at its end reads NUL and returns at once. It waits for cmd
 # alone: Start-Process -Wait of Windows PowerShell 5.1 also waits for what cmd started and left running
 # (the browser the installer opens at its end), which kept this test waiting until the job's time limit.
-function Invoke-Setup {
+function Invoke-Setup([switch]$ExpectFailure) {
     Write-Host ''
     Write-Host "==== $bat /local" -ForegroundColor Cyan
     $process = Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /c ""' + $bat + '" /local < NUL"') -PassThru -NoNewWindow
@@ -47,6 +47,10 @@ function Invoke-Setup {
     if (-not $process.WaitForExit(30 * 60000)) {
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
         throw "Diwan-Setup.bat did not end within 30 minutes: see $Root\logs\install.log"
+    }
+    if ($ExpectFailure) {
+        Check ($process.ExitCode -ne 0) "Diwan-Setup.bat ended with an error code ($($process.ExitCode)), as it must here"
+        return
     }
     if ($process.ExitCode -ne 0) { throw "Diwan-Setup.bat ended with exit code $($process.ExitCode): see $Root\logs\install.log" }
     Write-Host '  ok    Diwan-Setup.bat ended with exit code 0' -ForegroundColor Green
@@ -82,7 +86,31 @@ function Test-Installed {
     }
     Check (Select-String -LiteralPath "$Root\scripts\run-worker.ps1" -SimpleMatch "'--queue=zatca,default,webhooks,exports'" -Quiet) 'the queue worker serves zatca, default, webhooks and exports'
     Check (Select-String -LiteralPath "$Root\logs\install.log" -SimpleMatch 'Installed successfully' -Quiet) 'logs\install.log has the run'
+    Check (-not (Test-Path -LiteralPath "$Root\logs\install-error.txt")) 'no failure report is left after a run that succeeded'
+    Check ([int]$config.cgi_port -ge 9001) "diwan.json has the first port of the PHP workers ($($config.cgi_port))"
+    foreach ($secret in "$Root\diwan.json", "$Root\secrets.txt", "$Root\shared\.env", "$Root\current\.env") {
+        $acl = (& "$env:SystemRoot\System32\icacls.exe" $secret) -join "`n"
+        Check ($acl -notmatch 'BUILTIN.Users|Authenticated Users|Everyone') "$secret is for administrators and Windows only"
+    }
     return $config
+}
+
+# Another program takes Diwan's port while Diwan is stopped: the setup must stop at its first step with a
+# clear reason, an error code and a failure report, and leave the data alone.
+function Test-PortConflict($config) {
+    Write-Host ''
+    Write-Host "==== Port $($config.port) taken by another program" -ForegroundColor Cyan
+    $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Any, [int]$config.port)
+    $listener.Start()
+    try {
+        Invoke-Setup -ExpectFailure
+        $report = ''
+        if (Test-Path -LiteralPath "$Root\logs\install-error.txt") { $report = Get-Content -LiteralPath "$Root\logs\install-error.txt" -Raw }
+        Check ($report -match "Port $($config.port)" -and $report -match 'another program') 'logs\install-error.txt names the port and the program that holds it'
+        Check ($report -match 'Step:\s+1/9') 'it stopped at the first step, before changing anything'
+        Check ($report -notmatch [regex]::Escape("$($config.db_password)")) 'the failure report has no password'
+        Check ((Get-Service DiwanDB -ErrorAction SilentlyContinue).Status -eq 'Running') 'the database service still runs'
+    } finally { $listener.Stop() }
 }
 
 New-Item -ItemType Directory -Force -Path $folder | Out-Null
@@ -111,6 +139,8 @@ $oldMenu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'الدي�
 New-Item -ItemType Directory -Force -Path $oldMenu | Out-Null
 $old = @((Join-Path $desktop 'الديوان.url'), (Join-Path $oldMenu 'فتح الديوان.url'), (Join-Path $oldMenu 'تحديث الديوان.lnk'))
 foreach ($file in $old) { [IO.File]::WriteAllText($file, "[InternetShortcut]`r`nURL=http://localhost:$($before.port)`r`n") }
+
+Test-PortConflict $before
 
 Invoke-Setup
 $after = Test-Installed

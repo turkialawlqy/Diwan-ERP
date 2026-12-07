@@ -20,6 +20,7 @@ const form = reactive({
     end_date: props.filters.end_date,
     level: props.filters.level ?? '',
     show_zero: !!props.filters.show_zero,
+    before_closing: !!props.filters.before_closing,
     cost_center_id: props.filters.cost_center_id ?? '',
 });
 
@@ -28,7 +29,6 @@ const apply = () => {
     router.get(route('accounting.trial-balance.index'), query, { preserveState: true });
 };
 
-const printPage = () => window.print();
 
 const isBalanced = () => Math.abs(props.totals.closing_debit - props.totals.closing_credit) < 0.01;
 </script>
@@ -38,10 +38,7 @@ const isBalanced = () => Math.abs(props.totals.closing_debit - props.totals.clos
         <Head :title="$t('a_trial.trial_balance')" />
         <PageHeader :title="$t('a_trial.trial_balance')" :crumbs="[{ label: 'المحاسبة' }, { label: 'ميزان المراجعة' }]">
             <template #actions>
-                <button @click="printPage" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:text-indigo-600">
-                    <PrinterIcon class="w-4 h-4" /> {{ $t('ui.print') }}
-                </button>
-                <ExportButtons report="trial-balance" :params="{ start_date: filters.start_date, end_date: filters.end_date, level: filters.level, show_zero: filters.show_zero, cost_center_id: filters.cost_center_id }" permission="accounting.trial_balance.export" />
+                <ExportButtons :printable="true" report="trial-balance" :params="{ start_date: filters.start_date, end_date: filters.end_date, level: filters.level, show_zero: filters.show_zero, before_closing: filters.before_closing, cost_center_id: filters.cost_center_id }" permission="accounting.trial_balance.export" />
             </template>
         </PageHeader>
 
@@ -61,6 +58,7 @@ const isBalanced = () => Math.abs(props.totals.closing_debit - props.totals.clos
                 </select>
             </label>
             <label class="flex items-end gap-2 pb-2"><input v-model="form.show_zero" type="checkbox" class="rounded border-slate-300 text-indigo-600" /> <span>{{ $t('a_trial.show_zero_balances') }}</span></label>
+            <label class="flex items-end gap-2 pb-2"><input v-model="form.before_closing" type="checkbox" class="rounded border-slate-300 text-indigo-600" data-before-closing /> <span>{{ $t('a_trial.before_closing') }}</span></label>
             <div class="flex items-end"><button type="submit" class="w-full rounded-xl bg-indigo-600 text-white font-bold py-2 hover:bg-indigo-700">{{ $t('ui.apply') }}</button></div>
         </form>
 

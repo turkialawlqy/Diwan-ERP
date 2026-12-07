@@ -5,7 +5,9 @@ namespace App\Services\HR;
 use App\Models\Account;
 use App\Models\Employee;
 use App\Models\EmployeeLoan;
+use App\Models\EmployeePayItem;
 use App\Models\EndOfServiceSettlement;
+use App\Models\JournalEntry;
 use App\Models\PayrollItem;
 use App\Services\Accounting\AccountMap;
 use App\Services\Accounting\DocumentPoster;
@@ -79,6 +81,64 @@ class EmployeeFinanceService
         });
     }
 
+    /**
+     * Money the employee hands back outside payroll (an early settlement, whole or part):
+     *   Dr Bank / cash   Cr Employee advances
+     */
+    public function repayLoan(EmployeeLoan $loan, float $amount, ?int $bankAccountId, string $date): void
+    {
+        DB::transaction(function () use ($loan, $amount, $bankAccountId, $date) {
+            $loan = EmployeeLoan::with('employee')->whereKey($loan->id)->lockForUpdate()->firstOrFail();
+            $open = round((float) $loan->amount - (float) $loan->repaid, 2);
+            if ($loan->status !== 'active') {
+                throw ValidationException::withMessages(['loan' => 'السداد يُسجَّل على سلفة قائمة فقط.']);
+            }
+            if ($amount > $open + 0.005) {
+                throw ValidationException::withMessages(['amount' => 'المبلغ يتجاوز المتبقي من السلفة.']);
+            }
+            $this->posting->post([
+                'date' => $date,
+                'reference' => 'LOAN-'.$loan->id,
+                'description' => 'سداد نقدي لسلفة الموظف '.$loan->employee->name,
+                'source' => $loan,
+                'lines' => [
+                    ['account_id' => $this->poster->cashAccount($bankAccountId, 'bank_transfer'), 'debit' => $amount],
+                    ['role' => 'employee_advances', 'credit' => $amount, 'party_type' => 'employee', 'party_id' => $loan->employee_id],
+                ],
+            ]);
+            $repaid = round((float) $loan->repaid + $amount, 2);
+            $loan->update(['repaid' => $repaid, 'status' => $repaid >= (float) $loan->amount - 0.005 ? 'settled' : 'active']);
+        });
+    }
+
+    /** A new instalment (and optionally a new first month) for what is left of a loan. */
+    public function rescheduleLoan(EmployeeLoan $loan, float $installment, ?string $firstMonth = null): void
+    {
+        DB::transaction(function () use ($loan, $installment, $firstMonth) {
+            $loan = EmployeeLoan::whereKey($loan->id)->lockForUpdate()->firstOrFail();
+            if ($loan->status !== 'active') {
+                throw ValidationException::withMessages(['loan' => 'تُعاد جدولة السلفة القائمة فقط.']);
+            }
+            if ($installment > round((float) $loan->amount - (float) $loan->repaid, 2) + 0.005) {
+                throw ValidationException::withMessages(['monthly_installment' => 'القسط يتجاوز المتبقي من السلفة.']);
+            }
+            $loan->update(array_filter(['monthly_installment' => $installment, 'first_deduction_month' => $firstMonth]));
+        });
+    }
+
+    /** A loan paid out by mistake, before anything was recovered: the payment entry is reversed. */
+    public function cancelLoan(EmployeeLoan $loan): void
+    {
+        DB::transaction(function () use ($loan) {
+            $loan = EmployeeLoan::whereKey($loan->id)->lockForUpdate()->firstOrFail();
+            if ($loan->status !== 'active' || (float) $loan->repaid > 0.004) {
+                throw ValidationException::withMessages(['loan' => 'تُلغى السلفة القائمة التي لم يُسدَّد منها شيء؛ غيرها يُسدَّد نقدًا.']);
+            }
+            $this->posting->reverseSource($loan, 'إلغاء سلفة LOAN-'.$loan->id);
+            $loan->update(['status' => 'cancelled']);
+        });
+    }
+
     // ----- End of service -----
 
     /**
@@ -94,7 +154,11 @@ class EmployeeFinanceService
         if ($unpaid > 20) {
             $years = max(0, $years - $unpaid / 365);
         }
-        $wage = (float) $employee->basic_salary + (float) $employee->housing_allowance + (float) $employee->transport_allowance + (float) $employee->other_allowances;
+        // The last wage is what payroll pays every month: the recurring allowances on the file are part of it.
+        $wage = (float) $employee->basic_salary + (float) $employee->housing_allowance + (float) $employee->transport_allowance + (float) $employee->other_allowances
+            + (float) EmployeePayItem::where('employee_id', $employee->id)->where('kind', 'allowance')
+                ->where(fn ($q) => $q->whereNull('start_date')->orWhereDate('start_date', '<=', $date))
+                ->where(fn ($q) => $q->whereNull('end_date')->orWhereDate('end_date', '>=', $date))->sum('amount');
 
         $full = $wage * $rules['first_rate'] * min($years, $rules['first_years'])
             + $wage * $rules['later_rate'] * max(0, $years - $rules['first_years']);
@@ -293,6 +357,8 @@ class EmployeeFinanceService
                 ])),
             ]);
 
+            // What each loan had repaid is kept, so that undoing the approval can put the loans back.
+            $settlement->forceFill(['loan_snapshot' => EmployeeLoan::where('employee_id', $settlement->employee_id)->where('status', 'active')->pluck('repaid', 'id')->map(fn ($r) => (float) $r)->all()])->save();
             EmployeeLoan::where('employee_id', $settlement->employee_id)->where('status', 'active')->update(['repaid' => DB::raw('amount'), 'status' => 'settled']);
             $settlement->employee->update(['status' => 'terminated', 'termination_date' => $settlement->termination_date, 'termination_reason' => $settlement->reason]);
             // A former employee keeps no access to the company's system.
@@ -324,6 +390,47 @@ class EmployeeFinanceService
             ]);
 
             $settlement->update(['status' => 'paid', 'bank_account_id' => $bankAccountId]);
+        });
+    }
+
+    /**
+     * The settlement was approved by mistake (wrong date, reason or employee) and not paid yet: its entry is reversed,
+     * the loans it closed are open again as they were, and the employee is back in service. It returns to a draft,
+     * to be corrected or dropped.
+     */
+    public function unapproveSettlement(EndOfServiceSettlement $settlement): void
+    {
+        DB::transaction(function () use ($settlement) {
+            $settlement = EndOfServiceSettlement::with('employee')->whereKey($settlement->id)->lockForUpdate()->firstOrFail();
+            if ($settlement->status !== 'approved') {
+                throw ValidationException::withMessages(['settlement' => $settlement->status === 'paid' ? 'المخالصة مصروفة؛ ألغِ صرفها أولاً.' : 'المخالصة غير معتمدة.']);
+            }
+            if ($settlement->loan_snapshot === null && (float) $settlement->loan_deduction > 0.004) {
+                throw ValidationException::withMessages(['settlement' => 'هذه المخالصة اعتُمدت قبل حفظ أرصدة السلف، فلا يمكن إعادة سلفها تلقائيًا؛ صحّحها بقيد يدوي.']);
+            }
+            $this->posting->reverseSource($settlement, 'إلغاء اعتماد مخالصة EOS-'.$settlement->id);
+            foreach ((array) $settlement->loan_snapshot as $loanId => $repaid) {
+                EmployeeLoan::whereKey($loanId)->where('employee_id', $settlement->employee_id)->update(['repaid' => $repaid, 'status' => 'active']);
+            }
+            $settlement->employee?->update(['status' => 'active', 'termination_date' => null, 'termination_reason' => null]);
+            $settlement->forceFill(['status' => 'draft', 'approved_by' => null, 'loan_snapshot' => null])->save();
+        });
+    }
+
+    /** The payment was recorded by mistake: its entry is reversed and the settlement waits to be paid again. */
+    public function unpaySettlement(EndOfServiceSettlement $settlement): void
+    {
+        DB::transaction(function () use ($settlement) {
+            $settlement = EndOfServiceSettlement::whereKey($settlement->id)->lockForUpdate()->firstOrFail();
+            if ($settlement->status !== 'paid') {
+                throw ValidationException::withMessages(['settlement' => 'المخالصة غير مصروفة.']);
+            }
+            // The settlement entry came first; the payment is the last one still standing.
+            $payment = $this->posting->entriesFor($settlement)->where('status', JournalEntry::STATUS_POSTED)->whereNull('reversal_of_id')->last();
+            if ($payment) {
+                $this->posting->reverse($payment, null, 'إلغاء صرف مخالصة EOS-'.$settlement->id);
+            }
+            $settlement->update(['status' => 'approved', 'bank_account_id' => null]);
         });
     }
 }

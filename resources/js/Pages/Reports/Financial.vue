@@ -1,12 +1,12 @@
 <script setup>
 import PageHeader from '@/Components/UI/PageHeader.vue';
+import ExportButtons from '@/Components/UI/ExportButtons.vue';
 import DateRangeFilter from '@/Components/UI/DateRangeFilter.vue';
 import { Head, Link } from '@inertiajs/vue3';
 import AppLayout from '../../Layouts/AppLayout.vue';
 import {
     HomeIcon,
     ChevronRightIcon,
-    PrinterIcon,
     ArrowTrendingUpIcon,
     ScaleIcon,
     CurrencyDollarIcon,
@@ -19,9 +19,6 @@ const props = defineProps({
     incomeStatement: Object,
 });
 
-const printReport = () => {
-    window.print();
-};
 </script>
 
 <template>
@@ -33,13 +30,7 @@ const printReport = () => {
             <!-- Breadcrumbs & Header -->
             <PageHeader :title="$t('rep2_reports_financial.income_statement_profit_and_loss')" :subtitle="$t('rep2_reports_financial.a_comprehensive_financial_perfor')" :crumbs="[{ label: $t('nav.reports') }, { label: $t('rep2_reports_financial.income_and_profit_loss_statement') }]">
 <template #actions>
-<button
-                        @click="printReport"
-                        class="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-semibold text-slate-700 hover:bg-slate-50 shadow-xs transition"
-                    >
-                        <PrinterIcon class="w-4 h-4 text-slate-500" />
-                        <span>{{ $t('rep2_reports_financial.print_the_statement') }}</span>
-                    </button>
+<ExportButtons report="summary-income" :params="{ start_date: filters.start_date, end_date: filters.end_date }" permission="reports.financial.view" :printable="true" />
                     <Link
                         :href="route('accounting.trial-balance.index')"
                         class="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 rounded-xl text-sm font-semibold text-white shadow-xs transition"

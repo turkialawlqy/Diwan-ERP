@@ -120,7 +120,7 @@ class HrSettingsController extends Controller
                 'later_rate' => $value['later_rate'],
                 'resignation' => array_map(fn ($t) => ['below' => $t[0], 'share' => $pct($t[1])], $value['resignation']),
             ],
-            'hr.annual_leave', 'hr.wps', 'hr.late_deduction' => $value,
+            'hr.annual_leave', 'hr.wps', 'hr.late_deduction', 'hr.overtime', 'hr.attendance', 'hr.leave_approval' => $value,
         };
     }
 
@@ -150,8 +150,11 @@ class HrSettingsController extends Controller
                 'later_rate' => (float) $v['later_rate'],
                 'resignation' => collect($v['resignation'])->sortBy('below')->map(fn ($t) => [(float) $t['below'], $frac($t['share'])])->values()->all(),
             ],
-            'hr.annual_leave' => ['days' => (int) $v['days'], 'senior_days' => (int) $v['senior_days'], 'senior_after_years' => (int) $v['senior_after_years']],
+            'hr.annual_leave' => ['days' => (int) $v['days'], 'senior_days' => (int) $v['senior_days'], 'senior_after_years' => (int) $v['senior_after_years'], 'carry_over_max' => (int) ($v['carry_over_max'] ?? 0)],
+            'hr.overtime' => ['mode' => $v['mode'], 'premium_amount' => round((float) ($v['premium_amount'] ?? 0), 2), 'fixed_rate' => round((float) ($v['fixed_rate'] ?? 0), 2), 'requires_approval' => (bool) ($v['requires_approval'] ?? false)],
             'hr.late_deduction' => ['enabled' => (bool) ($v['enabled'] ?? false), 'monthly_grace_minutes' => (int) $v['monthly_grace_minutes']],
+            'hr.attendance' => ['self_punch' => (bool) ($v['self_punch'] ?? false), 'ramadan_start' => ($v['ramadan_start'] ?? null) ?: null, 'ramadan_end' => ($v['ramadan_end'] ?? null) ?: null, 'ramadan_hours' => (float) ($v['ramadan_hours'] ?? 6)],
+            'hr.leave_approval' => ['manager_first' => (bool) ($v['manager_first'] ?? false)],
             'hr.wps' => [
                 'mol_establishment_id' => trim((string) ($v['mol_establishment_id'] ?? '')),
                 'gosi_establishment_id' => trim((string) ($v['gosi_establishment_id'] ?? '')),
@@ -180,8 +183,11 @@ class HrSettingsController extends Controller
                 'first_years' => 'required|numeric|min:0|max:50', 'first_rate' => 'required|numeric|min:0|max:3', 'later_rate' => 'required|numeric|min:0|max:3',
                 'resignation' => 'required|array|max:10', 'resignation.*.below' => 'required|numeric|min:0|max:60|distinct', 'resignation.*.share' => $pct,
             ],
-            'hr.annual_leave' => ['days' => 'required|integer|min:21|max:60', 'senior_days' => 'required|integer|gte:days|max:60', 'senior_after_years' => 'required|integer|min:1|max:30'],
+            'hr.annual_leave' => ['days' => 'required|integer|min:21|max:60', 'senior_days' => 'required|integer|gte:days|max:60', 'senior_after_years' => 'required|integer|min:1|max:30', 'carry_over_max' => 'nullable|integer|min:0|max:365'],
+            'hr.overtime' => ['mode' => 'required|in:premium,premium_amount,fixed', 'premium_amount' => 'nullable|numeric|min:0|max:100000', 'fixed_rate' => 'nullable|numeric|min:0|max:100000', 'requires_approval' => 'boolean'],
             'hr.late_deduction' => ['enabled' => 'boolean', 'monthly_grace_minutes' => 'required|integer|min:0|max:6000'],
+            'hr.attendance' => ['self_punch' => 'boolean', 'ramadan_start' => 'nullable|date|required_with:ramadan_end', 'ramadan_end' => 'nullable|date|after_or_equal:ramadan_start|required_with:ramadan_start', 'ramadan_hours' => 'required|numeric|between:1,12'],
+            'hr.leave_approval' => ['manager_first' => 'boolean'],
             'hr.wps' => [
                 'mol_establishment_id' => 'nullable|string|max:30', 'gosi_establishment_id' => 'nullable|string|max:30',
                 'company_iban' => ['nullable', 'string', function ($attribute, $iban, $fail) {

@@ -13,7 +13,7 @@ class ReportController extends Controller
 {
     public function index(Request $request, ManufacturingReports $reports): Response
     {
-        $f = $request->validate(['report' => 'nullable|in:summary,wip,materials,utilization', 'from' => 'nullable|date', 'to' => 'nullable|date|after_or_equal:from']);
+        $f = $request->validate(['report' => 'nullable|in:summary,wip,materials,utilization,variances', 'from' => 'nullable|date', 'to' => 'nullable|date|after_or_equal:from']);
         $report = $f['report'] ?? 'summary';
         $from = Carbon::parse($f['from'] ?? now()->startOfMonth());
         $to = Carbon::parse($f['to'] ?? now());
@@ -25,6 +25,7 @@ class ReportController extends Controller
                 'wip' => $reports->wip(),
                 'materials' => $reports->materialUsage($from, $to),
                 'utilization' => $reports->utilization($from, $to),
+                'variances' => $reports->variances($from, $to),
                 default => $reports->summary($from, $to),
             },
         ]);

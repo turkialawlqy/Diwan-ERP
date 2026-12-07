@@ -9,6 +9,11 @@ return [
     'month_days' => 30,          // salary month for daily rates
     'hours_per_day' => 8,         // Art. 98
     'overtime_premium' => 0.5,    // Art. 107: hourly wage + 50% of the basic hourly wage
+    // How an overtime hour is priced: 'premium' (hourly wage + the premium above on the basic hourly wage),
+    // 'premium_amount' (hourly wage + premium_amount, a sum of money per hour) or
+    // 'fixed' (an amount per hour: the employee's own rate when his file has one, else fixed_rate).
+    // requires_approval: overtime read from attendance is paid only after it is approved.
+    'overtime' => ['mode' => 'premium', 'premium_amount' => 0, 'fixed_rate' => 0, 'requires_approval' => false],
 
     'gosi' => [
         'min_wage' => 1500,
@@ -34,8 +39,16 @@ return [
     // Art. 117: sick leave pay tiers within a year of service.
     'sick_tiers' => [[30, 1.0], [60, 0.75], [30, 0.0]],
 
+    // Attendance: employees clock in and out themselves from self-service; reduced working hours between two dates
+    // (Ramadan: six hours, Art. 98), beyond which the day's work is overtime.
+    'attendance' => ['self_punch' => false, 'ramadan_start' => null, 'ramadan_end' => null, 'ramadan_hours' => 6],
+
+    // Leave is approved by the employee's manager (direct manager, else the head of his department) before HR.
+    'leave_approval' => ['manager_first' => false],
+
     // Art. 109: 21 days, 30 after five years of service.
-    'annual_leave' => ['days' => 21, 'senior_days' => 30, 'senior_after_years' => 5],
+    // carry_over_max: days of balance carried into a new year (0 = no limit).
+    'annual_leave' => ['days' => 21, 'senior_days' => 30, 'senior_after_years' => 5, 'carry_over_max' => 0],
 
     // Art. 84 / 85.
     'end_of_service' => [

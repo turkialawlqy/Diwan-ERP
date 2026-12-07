@@ -13,6 +13,7 @@ use App\Services\TenantManager;
 use App\Services\Workflow\ApprovalGate;
 use App\Services\Workflow\ApprovalService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 /** Actions without a status of their own (payments, expenses, journals...) wait for an approver when a rule applies. */
@@ -82,5 +83,34 @@ class ApprovalGateTest extends TestCase
 
         $gate = app(ApprovalGate::class);
         $this->assertNotSame(ApprovalGate::keyFor(['a' => 1]), ApprovalGate::keyFor(['a' => 2]));
+    }
+
+    public function test_an_approval_does_not_cover_a_document_that_grew_afterwards(): void
+    {
+        ApprovalRule::create(['document_type' => 'payroll', 'min_amount' => 1000, 'is_active' => true]);
+        $gate = app(ApprovalGate::class);
+        $refused = function (float $amount) use ($gate) {
+            try {
+                $gate->check('payroll', 'payroll#1', $amount, 'مسير');
+
+                return false;
+            } catch (ValidationException) {
+                return true;
+            }
+        };
+
+        $this->assertTrue($refused(5000));
+        // Still waiting and the document grew: the same request now shows the new amount.
+        $this->assertTrue($refused(5500));
+        $this->assertSame([1, 5500.0], [ApprovalRequest::count(), (float) ApprovalRequest::first()->amount]);
+
+        ApprovalRequest::first()->update(['status' => 'approved']);
+        // Approved for 5,500: a run of 9,000 needs a new approval, and the old one is not spent on it.
+        $this->assertTrue($refused(9000));
+        $this->assertSame('approved', ApprovalRequest::orderBy('id')->first()->status);
+        $this->assertSame(1, ApprovalRequest::where('status', 'pending')->where('amount', 9000)->count());
+        // The amount it was given for (or less) passes.
+        $this->assertFalse($refused(5500));
+        $this->assertSame('used', ApprovalRequest::orderBy('id')->first()->status);
     }
 }

@@ -8,7 +8,7 @@ import { money, date, qty } from '@/utils/format';
 
 const props = defineProps({ note: Object });
 const invoice = () => { if (confirm('إصدار فاتورة ضريبية لهذا الإذن؟')) router.post(route('sales.deliveries.invoice', props.note.id)); };
-const printPage = () => window.print();
+const printPage = () => window.open(route('documents.pdf', { type: 'delivery_note', id: props.note.id }), '_blank');
 </script>
 
 <template>

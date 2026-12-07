@@ -3,6 +3,7 @@
 namespace App\Services\Accounting;
 
 use App\Models\Account;
+use App\Models\AuditLog;
 use App\Models\BankAccount;
 use App\Models\CostCenter;
 use App\Models\FiscalYearClosing;
@@ -92,7 +93,7 @@ class PostingService
         $lines = $this->normaliseLines($this->convert($data['lines'] ?? [], (float) ($data['rate'] ?? 1)), $companyId, $entryType !== 'manual');
 
         // Cost-centre / project policy applies when the entry is posted (a draft may stay incomplete).
-        $this->validateLines($lines, $companyId, $status === JournalEntry::STATUS_POSTED);
+        $this->validateLines($lines, $companyId, $status === JournalEntry::STATUS_POSTED, $entryType);
 
         return DB::transaction(function () use ($data, $companyId, $date, $status, $entryType, $lines) {
             $period = $status === JournalEntry::STATUS_POSTED
@@ -111,7 +112,11 @@ class PostingService
 
             // A branch closed for the year (its closing entry exists) takes no more postings in that year,
             // even while the year itself and its periods are still open for the other branches.
-            if ($status === JournalEntry::STATUS_POSTED && ! in_array($entryType, ['closing', 'reversal'], true)) { // reopening the year reverses the closing entries
+            // Only the closing entry itself, and its reversal when the year is reopened, are exempt: any other reversal
+            // (a cancelled document, a reversed manual entry) would land after the branch's closing entry and never be closed.
+            $mirrorsClosing = $entryType === 'reversal' && ! empty($data['reversal_of_id'])
+                && JournalEntry::withoutGlobalScopes()->whereKey($data['reversal_of_id'])->value('entry_type') === 'closing';
+            if ($status === JournalEntry::STATUS_POSTED && $entryType !== 'closing' && ! $mirrorsClosing) {
                 if ($branchId && FiscalYearClosing::withoutGlobalScopes()->where('company_id', $companyId)->where('fiscal_year_id', $period->fiscal_year_id)->where('branch_id', $branchId)->exists()) {
                     throw new AccountingException('هذا الفرع أُقفل لهذه السنة المالية؛ لا يمكن الترحيل عليه بتاريخ '.$date->toDateString().'.');
                 }
@@ -186,7 +191,7 @@ class PostingService
             'dimensions' => in_array($entry->entry_type, ['manual', 'adjustment'], true),
         ])->all();
 
-        $this->validateLines($lines, $entry->company_id);
+        $this->validateLines($lines, $entry->company_id, true, $entry->entry_type);
         if (! $crossBranch) {
             $this->assertOwnBranchBoxes($entry->branch_id ? (int) $entry->branch_id : null, $lines, (int) $entry->company_id);
         }
@@ -233,8 +238,9 @@ class PostingService
 
             // Reverse in the original period when it is still open, otherwise today.
             $reverseDate = $date ? Carbon::parse($date) : Carbon::parse($entry->date);
-            if (! $date && ! $this->calendar->periodFor($reverseDate, $entry->company_id)->isOpen()) {
-                $reverseDate = now();
+            if (! $date && $entry->entry_type !== 'closing' && (! $this->calendar->periodFor($reverseDate, $entry->company_id)->isOpen()
+                || $this->calendar->branchClosed($reverseDate, $entry->company_id, $entry->branch_id ? (int) $entry->branch_id : null))) {
+                $reverseDate = now(); // its period is closed, or its branch was closed for that year
             }
 
             $reversal = $this->post([
@@ -261,6 +267,7 @@ class PostingService
             ]);
 
             $entry->update(['status' => JournalEntry::STATUS_REVERSED, 'reversed_by_id' => $reversal->id]);
+            AuditLog::record('journal_entry.reversed', $entry, [], ['entry' => $entry->entry_number, 'reversal' => $reversal->entry_number, 'date' => $reverseDate->toDateString()], reason: $description);
 
             return $reversal;
         });
@@ -427,9 +434,10 @@ class PostingService
             $accountId = $line['account_id'] ?? null;
             if (! $accountId && ! empty($line['role'])) {
                 $accountId = $this->accounts->id($line['role'], $companyId);
-                // A customer of a group with its own receivable account posts there.
-                if ($line['role'] === 'receivables' && ($line['party_type'] ?? null) === 'customer' && ! empty($line['party_id'])) {
-                    $accountId = app(PartyAccounts::class)->receivableFor((int) $line['party_id'], $companyId) ?: $accountId;
+                // A customer (supplier) of a group with its own control account posts there.
+                $kind = ['receivables' => 'customer', 'payables' => 'supplier'][$line['role']] ?? null;
+                if ($kind && ($line['party_type'] ?? null) === $kind && ! empty($line['party_id'])) {
+                    $accountId = app(PartyAccounts::class)->groupAccountFor($kind, (int) $line['party_id'], $companyId) ?: $accountId;
                 }
             }
 
@@ -454,7 +462,7 @@ class PostingService
         return $normalised;
     }
 
-    protected function validateLines(array $lines, int $companyId, bool $dimensionPolicy = true): void
+    protected function validateLines(array $lines, int $companyId, bool $dimensionPolicy = true, ?string $entryType = null): void
     {
         if (count($lines) < 2) {
             throw new AccountingException('القيد يجب أن يحتوي على طرفين على الأقل (مدين ودائن).');
@@ -496,6 +504,15 @@ class PostingService
                         throw new AccountingException("الحساب «{$account->code} - {$account->name_ar}» يتطلب تحديد {$label} حسب سياسة المنشأة.");
                     }
                 }
+            }
+        }
+
+        // The chart's minimum posting level, for whoever posts (a draft may still name the account; posting it is refused).
+        if ($dimensionPolicy && ! in_array($entryType, ChartPolicy::EXEMPT_ENTRY_TYPES, true)) {
+            $chart = app(ChartPolicy::class);
+            foreach ($chart->shallow($accountIds, $companyId) as $accountId => $level) {
+                $account = $accounts->get($accountId);
+                throw new AccountingException("لا يمكن الترحيل على الحساب «{$account->code} - {$account->name_ar}»: ".$chart->levelProblem($level, $companyId));
             }
         }
 

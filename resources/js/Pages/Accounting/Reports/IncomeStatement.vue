@@ -12,7 +12,6 @@ import { amount } from '@/utils/format';
 const props = defineProps({ report: Object, comparison: { type: Object, default: null }, costCenters: Array, filters: Object });
 const costCenter = ref(props.filters.cost_center_id ?? '');
 const compare = ref(props.filters.compare ?? '');
-const printPage = () => window.print();
 const pct = (part, whole) => (Number(whole) ? `${(Number(part) / Number(whole) * 100).toFixed(1)}%` : '—');
 </script>
 
@@ -21,8 +20,7 @@ const pct = (part, whole) => (Number(whole) ? `${(Number(part) / Number(whole) *
         <Head :title="$t('a_income.income_statement')" />
         <PageHeader :title="$t('a_income.income_statement_profit_and_loss')" :subtitle="$t('a_rep.range', { from: filters.start_date, to: filters.end_date })" :crumbs="[{ label: 'المحاسبة' }, { label: 'القوائم المالية' }]">
             <template #actions>
-                <button @click="printPage" class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold">{{ $t('ui.print') }}</button>
-                <ExportButtons report="income-statement" :params="{ start_date: filters.start_date, end_date: filters.end_date, cost_center_id: filters.cost_center_id, compare: filters.compare }" permission="accounting.statements.export" />
+                <ExportButtons :printable="true" report="income-statement" :params="{ start_date: filters.start_date, end_date: filters.end_date, cost_center_id: filters.cost_center_id, compare: filters.compare }" permission="accounting.statements.export" />
             </template>
         </PageHeader>
 

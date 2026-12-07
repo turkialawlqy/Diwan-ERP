@@ -8,6 +8,9 @@ use App\Models\Product;
 use App\Models\ProductionOrder;
 use App\Models\Routing;
 use App\Models\SubcontractOrder;
+use App\Services\Manufacturing\StandardCostService;
+use App\Services\TenantManager;
+use App\Support\ListSearch;
 use App\Support\PickerOptions;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -17,24 +20,33 @@ use Inertia\Response;
 
 class BomController extends Controller
 {
-    public function index(): Response
+    public function index(Request $request): Response
     {
-        $boms = Bom::with(['product:id,name_ar,sku', 'items.component:id,name_ar,average_cost'])->orderBy('product_id')->orderByDesc('is_default')->get()
-            ->map(fn (Bom $b) => [
-                'id' => $b->id, 'code' => $b->code, 'name' => $b->name, 'version' => $b->version, 'is_default' => $b->is_default, 'is_active' => $b->is_active,
-                'product' => $b->product?->name_ar, 'items_count' => $b->items->count(), 'output_quantity' => (float) $b->output_quantity,
-                'unit_cost' => $this->rollUp($b),
-            ]);
+        $filters = $request->validate(['search' => 'nullable|string|max:100']);
+        $boms = ListSearch::paginate(
+            Bom::with('product:id,name_ar,sku')->withCount('items')->orderBy('product_id')->orderByDesc('is_default')->orderBy('id'),
+            $filters['search'] ?? null,
+            fn ($q, $pattern) => $q->where('name', 'like', $pattern)->orWhere('code', 'like', $pattern)->orWhereIn('product_id', ListSearch::productIds($pattern)),
+            $this->perPage($request, 25),
+        );
+        // Material cost of the lists on this page only, summed by the database: no line is loaded.
+        $costs = DB::table('bom_items as i')->join('products as p', 'p.id', '=', 'i.component_id')->whereIn('i.bom_id', $boms->pluck('id'))->groupBy('i.bom_id')
+            ->selectRaw('i.bom_id, SUM(i.quantity * (1 + i.scrap_percent / 100.0) * COALESCE(p.average_cost, 0)) as cost')->pluck('cost', 'bom_id');
 
-        return Inertia::render('Manufacturing/Boms/Index', ['boms' => $boms]);
+        return Inertia::render('Manufacturing/Boms/Index', ['filters' => $filters, 'boms' => $boms->through(fn (Bom $b) => [
+            'id' => $b->id, 'code' => $b->code, 'name' => $b->name, 'version' => $b->version, 'is_default' => $b->is_default, 'is_active' => $b->is_active,
+            'product' => $b->product?->name_ar, 'items_count' => $b->items_count, 'output_quantity' => (float) $b->output_quantity,
+            // One unit at the components' average cost, with scrap allowances.
+            'unit_cost' => round((float) ($costs[$b->id] ?? 0) * (1 + (float) $b->scrap_percent / 100) / max(0.0001, (float) $b->output_quantity), 4),
+        ])]);
     }
 
-    /** Material cost of one unit at the components' average cost, with scrap allowances. */
-    protected function rollUp(Bom $bom): float
+    /** Work out the standard cost of every item kept at standard from its list and routing. */
+    public function standardCosts(StandardCostService $standards)
     {
-        $sum = $bom->items->sum(fn ($i) => (float) $i->quantity * (1 + (float) $i->scrap_percent / 100) * (float) ($i->component?->average_cost ?? 0));
+        $updated = $standards->rollUp();
 
-        return round($sum * (1 + (float) $bom->scrap_percent / 100) / max(0.0001, (float) $bom->output_quantity), 4);
+        return back()->with('success', "حُدّثت التكلفة المعيارية لعدد {$updated} من المنتجات المكلَّفة معياريًا.");
     }
 
     public function create(): Response
@@ -96,20 +108,31 @@ class BomController extends Controller
             'scrap_percent' => 'required|numeric|min:0|max:100',
             'routing_id' => 'nullable|tenant_exists:routings,id',
             'notes' => 'nullable|string|max:2000',
-            'items' => 'required|array|min:1|max:200',
-            'items.*.component_id' => 'required|tenant_exists:products,id|different:product_id',
+            'items' => 'required|array|min:1|max:2000',
+            'items.*.component_id' => 'required|integer|different:product_id',
             'items.*.quantity' => 'required|numeric|min:0.0001',
             'items.*.scrap_percent' => 'nullable|numeric|min:0|max:100',
         ]);
-        $this->guardCycle((int) $data['product_id'], collect($data['items'])->pluck('component_id')->map(fn ($i) => (int) $i)->all(), $bom->id);
+        $components = collect($data['items'])->pluck('component_id')->map(fn ($i) => (int) $i)->all();
+        // The company's own items, checked in one read whatever the number of lines.
+        if (Product::whereIn('id', array_unique($components))->count() !== count(array_unique($components))) {
+            throw ValidationException::withMessages(['items' => 'أحد مكونات القائمة غير موجود في الأصناف.']);
+        }
+        $this->guardCycle((int) $data['product_id'], $components, $bom->id);
 
         $bom->fill(collect($data)->except('items')->all() + ['is_default' => $request->boolean('is_default'), 'is_active' => $request->boolean('is_active', true)])->save();
         if ($bom->is_default) {
             Bom::where('product_id', $bom->product_id)->whereKeyNot($bom->id)->update(['is_default' => false]);
         }
         $bom->items()->delete();
-        foreach ($data['items'] as $item) {
-            $bom->items()->create(['component_id' => $item['component_id'], 'quantity' => $item['quantity'], 'scrap_percent' => $item['scrap_percent'] ?? 0]);
+        $stamp = now();
+        $rows = array_map(fn ($item) => [
+            'company_id' => $bom->company_id, 'bom_id' => $bom->id, 'component_id' => $item['component_id'], 'quantity' => $item['quantity'],
+            'scrap_percent' => $item['scrap_percent'] ?? 0, 'created_at' => $stamp, 'updated_at' => $stamp,
+        ], $data['items']);
+        // Written in batches: a list of two thousand lines is a handful of statements.
+        foreach (array_chunk($rows, 500) as $chunk) {
+            DB::table('bom_items')->insert($chunk);
         }
 
         return $bom;
@@ -118,20 +141,28 @@ class BomController extends Controller
     /** A product cannot end up among its own components, however deep. */
     protected function guardCycle(int $productId, array $componentIds, ?int $ignoreBomId): void
     {
+        // Level by level: one read per depth of the structure, not one per component.
         $seen = [];
-        $stack = $componentIds;
-        while ($stack) {
-            $id = array_pop($stack);
-            if ($id === $productId) {
+        $level = array_values(array_unique($componentIds));
+        while ($level) {
+            if (in_array($productId, $level, true)) {
                 throw ValidationException::withMessages(['items' => 'القائمة تحتوي المنتج نفسه ضمن مكوناتها (حلقة مغلقة).']);
             }
-            if (isset($seen[$id])) {
-                continue;
+            $seen += array_fill_keys($level, true);
+            $next = [];
+            foreach (array_chunk($level, 1000) as $chunk) {
+                $ids = DB::table('bom_items as i')->join('boms as b', 'b.id', '=', 'i.bom_id')->where('b.company_id', $this->companyId())->where('b.is_active', true)
+                    ->whereIn('b.product_id', $chunk)->when($ignoreBomId, fn ($q) => $q->where('b.id', '!=', $ignoreBomId))->distinct()->pluck('i.component_id');
+                foreach ($ids as $id) {
+                    $next[(int) $id] = true;
+                }
             }
-            $seen[$id] = true;
-            foreach (Bom::with('items')->where('product_id', $id)->where('is_active', true)->when($ignoreBomId, fn ($q) => $q->whereKeyNot($ignoreBomId))->get() as $child) {
-                array_push($stack, ...$child->items->pluck('component_id')->all());
-            }
+            $level = array_keys(array_diff_key($next, $seen));
         }
+    }
+
+    protected function companyId(): int
+    {
+        return (int) app(TenantManager::class)->getTenantId();
     }
 }

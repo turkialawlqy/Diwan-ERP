@@ -149,6 +149,8 @@ const boxed = computed(() => props.el.type !== 'line');
                 <label class="flex items-center gap-1"><input v-model="el.col_lines" type="checkbox" class="rounded border-slate-300" /> خطوط بين الأعمدة</label>
                 <label class="flex items-center gap-1"><input v-model="el.row_lines" type="checkbox" class="rounded border-slate-300" /> خطوط بين الأسطر</label>
                 <button v-if="el.stripe" type="button" @click="el.stripe = null" class="text-rose-600">بدون تظليل</button>
+                <label v-if="catalogue.is_report" class="flex items-center gap-1 font-bold text-slate-500">{{ $t('rtpl.total_rows_bg') }}<input :value="el.total_bg || '#ffffff'" @input="el.total_bg = $event.target.value" type="color" class="w-10 h-7 rounded-lg" /></label>
+                <button v-if="catalogue.is_report && el.total_bg" type="button" @click="el.total_bg = null" class="text-rose-600">{{ $t('rtpl.no_total_bg') }}</button>
                 <button v-if="el.header_bg" type="button" @click="el.header_bg = null" class="text-rose-600">بدون خلفية للعنوان</button>
             </div>
             <p class="text-slate-400">إذا زادت البنود عن مساحة الجدول تُطبع صفحة جديدة بنفس التصميم وتكمل البنود فيها.</p>

@@ -11,17 +11,24 @@ use App\Models\CreditNote;
 use App\Models\Customer;
 use App\Models\CustomerPayment;
 use App\Models\DebitNote;
+use App\Models\DeliveryNote;
 use App\Models\DocumentDispatch;
 use App\Models\Expense;
+use App\Models\GoodsReceipt;
 use App\Models\Invoice;
 use App\Models\JournalEntry;
 use App\Models\Lease;
+use App\Models\PayrollItem;
+use App\Models\PosOrder;
+use App\Models\ProductionOrder;
 use App\Models\ProgressBilling;
 use App\Models\PurchaseInvoice;
 use App\Models\PurchaseOrder;
+use App\Models\PurchaseReturn;
 use App\Models\Quotation;
 use App\Models\Revenue;
 use App\Models\SalesOrder;
+use App\Models\SubcontractCertificate;
 use App\Models\SupplierPayment;
 use App\Models\WorkOrder;
 use App\Services\Messaging\CompanyMessaging;
@@ -45,6 +52,13 @@ class DocumentSharing
         'receipt' => ['model' => CustomerPayment::class, 'permission' => 'sales.payments.print', 'label' => 'سند القبض', 'number' => 'payment_number', 'total' => 'amount'],
         'payment' => ['model' => SupplierPayment::class, 'permission' => 'purchases.payments.print', 'label' => 'سند الصرف', 'number' => 'payment_number', 'total' => 'amount'],
         'billing' => ['model' => ProgressBilling::class, 'permission' => 'projects.billings.print', 'label' => 'المستخلص', 'number' => 'number', 'total' => 'net_payable'],
+        'sub_certificate' => ['model' => SubcontractCertificate::class, 'permission' => 'projects.subcontracts.view', 'label' => 'مستخلص مقاول الباطن', 'number' => 'number', 'total' => 'net_payable'],
+        'goods_receipt' => ['model' => GoodsReceipt::class, 'permission' => 'purchases.receipts.view', 'label' => 'سند الاستلام', 'number' => 'receipt_number', 'total' => 'total_value'],
+        'purchase_return' => ['model' => PurchaseReturn::class, 'permission' => 'purchases.returns.view', 'label' => 'مرتجع المشتريات', 'number' => 'return_number', 'total' => 'total'],
+        'delivery_note' => ['model' => DeliveryNote::class, 'permission' => 'sales.deliveries.view', 'label' => 'إذن التسليم', 'number' => 'delivery_number', 'total' => 'total_cost'],
+        'payslip' => ['model' => PayrollItem::class, 'permission' => 'hr.payroll.view', 'label' => 'قسيمة الراتب', 'number' => 'id', 'total' => 'net_salary'],
+        'pos_receipt' => ['model' => PosOrder::class, 'permission' => 'pos.history.view', 'label' => 'إيصال نقاط البيع', 'number' => 'order_number', 'total' => 'total'],
+        'production_order' => ['model' => ProductionOrder::class, 'permission' => 'manufacturing.orders.print', 'label' => 'بطاقة التشغيل', 'number' => 'order_number', 'total' => 'quantity'],
         'expense' => ['model' => Expense::class, 'permission' => 'finance.expenses.view', 'label' => 'سند الصرف', 'number' => 'expense_number', 'total' => 'total_amount'],
         'revenue' => ['model' => Revenue::class, 'permission' => 'finance.revenues.view', 'label' => 'سند القبض', 'number' => 'revenue_number', 'total' => 'total_amount'],
         'journal' => ['model' => JournalEntry::class, 'permission' => 'accounting.journals.view', 'label' => 'القيد', 'number' => 'entry_number', 'total' => 'total_debit'],

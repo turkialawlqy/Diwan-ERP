@@ -10,12 +10,13 @@ import PartyPicker from '@/Components/Documents/PartyPicker.vue';
 import LineItemsEditor from '@/Components/Documents/LineItemsEditor.vue';
 import { today } from '@/utils/format';
 
-const props = defineProps({ order: Object, warehouses: Array, suggestedNumber: String, branches: Array, defaultBranchId: Number });
+const props = defineProps({ order: Object, warehouses: Array, projects: { type: Array, default: () => [] }, suggestedNumber: String, branches: Array, defaultBranchId: Number });
 const o = props.order;
 const form = useForm({
     supplier_id: o?.supplier_id ?? null,
     branch_id: o?.branch_id ?? (props.defaultBranchId || props.branches?.[0]?.id || ''),
     warehouse_id: o?.warehouse_id ?? '',
+    project_id: o?.project_id ?? '',
     order_date: o?.order_date?.substring(0, 10) ?? today(),
     expected_delivery_date: o?.expected_delivery_date?.substring(0, 10) ?? '',
     notes: o?.notes ?? '',
@@ -41,6 +42,7 @@ const save = (submit) => {
                 <Field :label="$t('p_orders_form.order_date')"><DatePicker v-model="form.order_date" class="w-full rounded-xl border-slate-200 text-xs" /></Field>
                 <Field :label="$t('p_orders_form.expected_supply')"><DatePicker v-model="form.expected_delivery_date" class="w-full rounded-xl border-slate-200 text-xs" /></Field>
                 <Field :label="$t('p_orders_form.receiving_warehouse')"><SelectCreate v-model="form.warehouse_id" :options="warehouses" entity="warehouse" label="name_ar" :placeholder="$t('p_orders_form.default')" /></Field>
+                <Field v-if="projects.length" :label="$t('p_orders_form.project')" :error="form.errors.project_id"><SelectCreate v-model="form.project_id" :options="projects" :label="(p) => `${p.code} — ${p.name}`" data-order-project /></Field>
                 <Field :label="$t('p_orders_form.notes')" class="md:col-span-3"><input v-model="form.notes" class="w-full rounded-xl border-slate-200 text-xs" /></Field>
                 <Field :label="$t('p_orders_form.terms_and_conditions')" class="md:col-span-4"><textarea v-model="form.terms" rows="2" class="w-full rounded-xl border-slate-200 text-xs"></textarea></Field>
             </div>

@@ -18,6 +18,7 @@ use App\Models\Warehouse;
 use App\Services\Accounting\AccountingSetupService;
 use App\Services\Accounting\AccountMap;
 use App\Services\Inventory\StockService;
+use App\Services\Purchases\PurchaseInvoiceChanges;
 use App\Services\TenantManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -166,6 +167,86 @@ class InvoiceChangesTest extends TestCase
         $this->assertSame(20.0, $this->onHand());
         $this->assertSame(0, SupplierPayment::count());
         $this->assertEquals(0, $supplier->fresh()->current_balance);
+        $this->assertEqualsWithDelta((float) JournalEntryLine::sum('debit'), (float) JournalEntryLine::sum('credit'), 0.001);
+    }
+
+    /** Stock value the movements hold beyond the opening receipt, which was received without an entry. */
+    protected function stockValueSinceOpening(): float
+    {
+        return round((float) StockMovement::sum('total_cost') - 800, 2);
+    }
+
+    protected function inventoryInLedger(): float
+    {
+        return round((float) Account::find(app(AccountMap::class)->id('inventory'))->balance, 2);
+    }
+
+    public function test_undoing_a_bill_keeps_stock_value_and_the_inventory_account_equal(): void
+    {
+        $supplier = Supplier::create(['name' => 'مورد', 'status' => 'active']);
+        $bill = fn (float $qty) => [
+            'supplier_id' => $supplier->id, 'warehouse_id' => $this->warehouse->id, 'branch_id' => $this->sanaa->id, 'invoice_date' => now()->toDateString(), 'payment_method' => 'credit', 'payment_status' => 'unpaid',
+            'items' => [['product_id' => $this->product->id, 'item_name' => 'صنف', 'quantity' => $qty, 'unit_price' => 100, 'tax_rate' => 0]],
+        ];
+        // 20 on hand at 40; the bill brings 10 at 100, so the average is 60.
+        $this->post(route('purchases.invoices.store'), $bill(10))->assertSessionHasNoErrors();
+        $invoice = PurchaseInvoice::firstOrFail();
+        $this->assertSame(1000.0, $this->inventoryInLedger());
+        $this->assertSame(1000.0, $this->stockValueSinceOpening());
+
+        // Edited: the 10 leave at 60 (600) while the entry reversed 1000; the 400 is posted, not lost.
+        $this->put(route('purchases.invoices.update', $invoice->id), $bill(5))->assertSessionHasNoErrors();
+        $this->assertSame(25.0, $this->onHand());
+        $this->assertSame($this->stockValueSinceOpening(), $this->inventoryInLedger());
+
+        // Edited again and deleted: the difference entries of earlier edits are not reversed with the bill.
+        $this->put(route('purchases.invoices.update', $invoice->id), $bill(8))->assertSessionHasNoErrors();
+        $this->assertSame($this->stockValueSinceOpening(), $this->inventoryInLedger());
+        $this->delete(route('purchases.invoices.destroy', $invoice->id))->assertRedirect(route('purchases.invoices.index'));
+        $this->assertSame(20.0, $this->onHand());
+        $this->assertSame($this->stockValueSinceOpening(), $this->inventoryInLedger());
+        $this->assertEqualsWithDelta((float) JournalEntryLine::sum('debit'), (float) JournalEntryLine::sum('credit'), 0.001);
+    }
+
+    public function test_a_bill_a_payment_voucher_is_allocated_to_stays_locked(): void
+    {
+        $supplier = Supplier::create(['name' => 'مورد', 'status' => 'active']);
+        $this->post(route('purchases.invoices.store'), [
+            'supplier_id' => $supplier->id, 'warehouse_id' => $this->warehouse->id, 'branch_id' => $this->sanaa->id, 'invoice_date' => now()->toDateString(), 'payment_method' => 'credit', 'payment_status' => 'unpaid',
+            'items' => [['product_id' => $this->product->id, 'item_name' => 'صنف', 'quantity' => 10, 'unit_price' => 40, 'tax_rate' => 0]],
+        ])->assertSessionHasNoErrors();
+        $invoice = PurchaseInvoice::firstOrFail();
+        $changes = app(PurchaseInvoiceChanges::class);
+        $this->assertNull($changes->blocker($invoice));
+
+        // A voucher paid to the supplier and spread over bills (no single bill on it).
+        $payment = SupplierPayment::create(['supplier_id' => $supplier->id, 'payment_number' => 'PV-1', 'amount' => 400, 'payment_date' => now()->toDateString(), 'payment_method' => 'cash']);
+        \Illuminate\Support\Facades\DB::table('supplier_payment_allocations')->insert(['company_id' => $invoice->company_id, 'supplier_payment_id' => $payment->id, 'purchase_invoice_id' => $invoice->id, 'amount' => 400, 'created_at' => now(), 'updated_at' => now()]);
+
+        $this->assertNotNull($changes->blocker($invoice));
+        $this->delete(route('purchases.invoices.destroy', $invoice->id))->assertRedirect(route('purchases.invoices.show', $invoice->id));
+        $this->assertNotNull($invoice->fresh());
+        $this->assertSame(30.0, $this->onHand());
+        $this->assertSame(1, \Illuminate\Support\Facades\DB::table('supplier_payment_allocations')->count());
+    }
+
+    public function test_a_sales_invoice_edited_twice_returns_each_time_what_it_last_took_out(): void
+    {
+        $inventory = fn () => round((float) Account::find(app(AccountMap::class)->id('inventory'))->balance, 2);
+        $this->post(route('sales.invoices.store'), $this->payload($this->sanaa, 4))->assertRedirect();
+        $invoice = Invoice::firstOrFail();
+        // Sold at 40 a unit; a dearer purchase then moves the average before the invoice is edited.
+        app(StockService::class)->receive(['product_id' => $this->product->id, 'warehouse_id' => $this->warehouse->id, 'quantity' => 16, 'unit_cost' => 85, 'type' => 'opening']);
+        $base = round((float) StockMovement::sum('total_cost'), 2) - $inventory();
+
+        foreach ([6, 3, 5] as $qty) {
+            $this->put(route('sales.invoices.update', $invoice->id), $this->payload($this->sanaa, $qty))->assertSessionHasNoErrors();
+            // Stock value and the inventory account move together through every edit.
+            $this->assertEqualsWithDelta($base, round((float) StockMovement::sum('total_cost'), 2) - $inventory(), 0.011, "after editing to {$qty}");
+        }
+        $this->delete(route('sales.invoices.destroy', $invoice->id))->assertRedirect(route('sales.invoices.index'));
+        $this->assertSame(36.0, $this->onHand());
+        $this->assertEqualsWithDelta($base, round((float) StockMovement::sum('total_cost'), 2) - $inventory(), 0.011);
         $this->assertEqualsWithDelta((float) JournalEntryLine::sum('debit'), (float) JournalEntryLine::sum('credit'), 0.001);
     }
 }

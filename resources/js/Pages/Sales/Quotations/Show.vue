@@ -21,7 +21,7 @@ const props = defineProps({
 });
 
 const triggerPrint = () => {
-    window.print();
+    window.open(route('documents.pdf', { type: 'quotation', id: props.quotation.id }), '_blank');
 };
 
 const removeQuotation = () => {
