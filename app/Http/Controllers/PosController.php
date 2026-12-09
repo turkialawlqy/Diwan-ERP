@@ -627,7 +627,8 @@ class PosController extends Controller
      */
     public function history()
     {
-        $orders = PosOrder::with(['customer', 'user', 'session.register'])
+        // The lines travel with each sale: the receipt preview lists what was sold.
+        $orders = PosOrder::with(['customer', 'user', 'session.register', 'items:id,pos_order_id,item_name,quantity,unit_price,total'])
             ->latest()
             ->paginate(20);
 

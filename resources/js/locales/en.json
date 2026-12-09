@@ -4481,6 +4481,10 @@
         "cash_cash": "Cash"
     },
     "pos_history": {
+        "item": "Item",
+        "qty": "Qty",
+        "price": "Price",
+        "line_total": "Total",
         "pay_method": "Payment method",
         "split": "Split",
         "pos_invoice_log": "POS invoice log",

@@ -4481,6 +4481,10 @@
         "cash_cash": "نقداً (Cash)"
     },
     "pos_history": {
+        "item": "الصنف",
+        "qty": "الكمية",
+        "price": "السعر",
+        "line_total": "الإجمالي",
         "pay_method": "طريقة الدفع",
         "split": "مجزأ",
         "pos_invoice_log": "سجل فواتير نقاط البيع",

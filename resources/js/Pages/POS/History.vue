@@ -153,9 +153,9 @@ const formatCurrency = (val) => {
 
                     <div id="thermal-receipt" class="p-4 border border-dashed border-slate-300 rounded-xl text-center text-xs space-y-3 bg-white text-slate-900 font-mono">
                         <div class="space-y-1">
-                            <h2 class="font-black text-sm text-slate-900">مؤسسة أنس التجارية</h2>
+                            <h2 class="font-black text-sm text-slate-900">{{ $page.props.tenant?.name }}</h2>
                             <p class="text-3xs text-slate-500">فاتورة ضريبية مبسطة | SIMPLIFIED TAX INVOICE</p>
-                            <p class="text-3xs text-slate-600 font-bold">الرقم الضريبي: 300000000000003</p>
+                            <p v-if="$page.props.tenant?.tax_number" class="text-3xs text-slate-600 font-bold">الرقم الضريبي: {{ $page.props.tenant.tax_number }}</p>
                         </div>
 
                         <div class="border-t border-slate-200 pt-2 text-3xs text-start space-y-0.5">
@@ -163,6 +163,25 @@ const formatCurrency = (val) => {
                             <p>التاريخ: {{ new Date(activeOrder.created_at).toLocaleString('ar-SA-u-nu-latn', { timeZone: timeZone() }) }}</p>
                             <p>طريقة الدفع: {{ ({ cash: 'نقداً', card: 'بطاقة مدى', multiple: 'مجزأ (نقد + بطاقة)', credit: 'آجل' })[activeOrder.payment_method] || activeOrder.payment_method }}</p>
                         </div>
+
+                        <table v-if="activeOrder.items?.length" class="w-full border-t border-slate-200 text-xs text-start" data-receipt-items>
+                            <thead>
+                                <tr class="text-slate-500">
+                                    <th class="py-1 text-start font-bold">{{ $t('pos_history.item') }}</th>
+                                    <th class="py-1 text-center font-bold">{{ $t('pos_history.qty') }}</th>
+                                    <th class="py-1 text-center font-bold">{{ $t('pos_history.price') }}</th>
+                                    <th class="py-1 text-end font-bold">{{ $t('pos_history.line_total') }}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="line in activeOrder.items" :key="line.id" class="border-t border-dashed border-slate-200 align-top">
+                                    <td class="py-1 text-start">{{ line.item_name }}</td>
+                                    <td class="py-1 text-center">{{ Number(line.quantity) }}</td>
+                                    <td class="py-1 text-center">{{ formatCurrency(line.unit_price) }}</td>
+                                    <td class="py-1 text-end">{{ formatCurrency(line.total) }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
 
                         <div class="border-t border-slate-200 pt-2 text-3xs space-y-1 text-start">
                             <div class="flex justify-between">
