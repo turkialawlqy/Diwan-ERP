@@ -507,6 +507,7 @@ return [
         'projects.variations.reject' => 'projects.variations.approve',
         'projects.daily-reports.store' => 'projects.daily_reports.create',
         'projects.billings.store' => 'projects.billings.create',
+        'projects.billings.update' => 'projects.billings.create',
         'projects.billings.show' => 'projects.billings.view',
         'projects.billings.approve' => 'projects.billings.approve',
         'projects.billings.destroy' => 'projects.billings.delete',

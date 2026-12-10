@@ -1711,6 +1711,7 @@
         "total": "Total"
     },
     "projshow": {
+        "edit_draft_billing": "Edit draft progress claim {n}",
         "kind": "Project type",
         "kind_contract": "Contract with a client",
         "kind_internal": "Internal project",

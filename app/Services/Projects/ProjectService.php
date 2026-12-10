@@ -400,34 +400,47 @@ class ProjectService
      * or current quantities per BOQ line.
      *
      * @param  array  $lines  [boq_item_id, current_quantity]
+     * @param  ProgressBilling|null  $existing  a draft to write again with these figures (it keeps its number)
      */
-    public function draftBilling(Project $project, array $data, array $lines): ProgressBilling
+    public function draftBilling(Project $project, array $data, array $lines, ?ProgressBilling $existing = null): ProgressBilling
     {
         $this->assertNotClosed($project);
         $this->assertHasClient($project);
 
-        return DB::transaction(function () use ($project, $data, $lines) {
+        return DB::transaction(function () use ($project, $data, $lines, $existing) {
             $project = Project::whereKey($project->id)->lockForUpdate()->firstOrFail();
-            if (ProgressBilling::where('project_id', $project->id)->where('status', 'draft')->exists()) {
+            if (ProgressBilling::where('project_id', $project->id)->where('status', 'draft')->when($existing, fn ($q) => $q->where('id', '!=', $existing->id))->exists()) {
                 throw ValidationException::withMessages(['billing' => 'يوجد مستخلص مسودة لم يُعتمد بعد لهذا المشروع.']);
             }
             if (ProgressBilling::where('project_id', $project->id)->where('status', 'approved')->where('is_final', true)->exists()) {
                 throw ValidationException::withMessages(['billing' => 'صدر المستخلص الختامي لهذا المشروع؛ ألغِه أولاً لإصدار مستخلص آخر.']);
             }
 
-            $sequence = (int) ProgressBilling::where('project_id', $project->id)->max('sequence') + 1;
-            $billing = ProgressBilling::create([
-                'project_id' => $project->id,
-                'number' => $this->numbers->nextWithin('progress_billing', $project->code, $project->id),
-                'sequence' => $sequence,
+            $header = [
                 'billing_date' => $data['billing_date'],
                 'period_from' => $data['period_from'] ?? null,
                 'period_to' => $data['period_to'] ?? null,
-                'status' => 'draft',
                 'notes' => $data['notes'] ?? null,
                 'exchange_rate' => $project->currency_code && ! empty($data['exchange_rate']) ? (float) $data['exchange_rate'] : null,
-                'created_by' => auth()->id(),
-            ]);
+            ];
+            if ($existing) {
+                // Editing a draft: its lines and deductions are written again below, under the same number.
+                $billing = ProgressBilling::whereKey($existing->id)->where('project_id', $project->id)->lockForUpdate()->firstOrFail();
+                if ($billing->status !== 'draft') {
+                    throw ValidationException::withMessages(['billing' => 'المستخلص المعتمد لا يُعدَّل.']);
+                }
+                $billing->items()->delete();
+                $billing->deductionLines()->delete();
+                $billing->update($header);
+            } else {
+                $billing = ProgressBilling::create($header + [
+                    'project_id' => $project->id,
+                    'number' => $this->numbers->nextWithin('progress_billing', $project->code, $project->id),
+                    'sequence' => (int) ProgressBilling::where('project_id', $project->id)->max('sequence') + 1,
+                    'status' => 'draft',
+                    'created_by' => auth()->id(),
+                ]);
+            }
 
             $current = 0.0;
             $boq = ProjectBoqItem::where('project_id', $project->id)->where('is_group', false)->whereIn('id', array_column($lines, 'boq_item_id'))->get()->keyBy('id');

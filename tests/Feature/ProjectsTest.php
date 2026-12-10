@@ -184,6 +184,38 @@ class ProjectsTest extends TestCase
         $this->assertEqualsWithDelta((float) JournalEntryLine::sum('debit'), (float) JournalEntryLine::sum('credit'), 0.001);
     }
 
+    public function test_a_draft_billing_is_edited_under_its_number_and_an_approved_one_is_not(): void
+    {
+        $project = $this->project();
+        $a1 = $project->boqItems()->where('code', 'A.1')->first();
+        $this->post(route('projects.billings.store', $project), ['billing_date' => '2026-06-30', 'lines' => [['boq_item_id' => $a1->id, 'current_quantity' => 10]],
+            'deductions' => [['kind' => 'penalty', 'description' => 'تأخير', 'amount' => 50]]])->assertSessionHasNoErrors();
+        $billing = ProgressBilling::firstOrFail();
+        $number = $billing->number;
+        $before = (float) $billing->current_value;
+
+        // The project page hands the draft its lines, to open them in the dialog.
+        $this->get(route('projects.show', $project))->assertInertia(fn ($p) => $p->where('billings.0.items.0.boq_item_id', $a1->id)->has('billings.0.deduction_lines', 1));
+
+        $this->put(route('projects.billings.update', [$project, $billing]), ['billing_date' => '2026-07-05', 'notes' => 'معدَّل',
+            'lines' => [['boq_item_id' => $a1->id, 'current_quantity' => 25]]])->assertSessionHasNoErrors()->assertRedirect(route('projects.billings.show', [$project, $billing]));
+        $billing->refresh();
+        $this->assertSame(1, ProgressBilling::count());
+        $this->assertSame($number, $billing->number);
+        $this->assertSame('2026-07-05', $billing->billing_date->toDateString());
+        $this->assertSame('معدَّل', $billing->notes);
+        $this->assertSame(1, $billing->items()->count());
+        $this->assertEqualsWithDelta(25.0, (float) $billing->items()->first()->current_quantity, 0.0001);
+        $this->assertEqualsWithDelta($before * 2.5, (float) $billing->current_value, 0.01);
+        $this->assertSame(0, $billing->deductionLines()->count());
+        $this->assertEqualsWithDelta(0.0, (float) $billing->deductions, 0.001);
+
+        // Once approved it is no longer edited.
+        $this->post(route('projects.billings.approve', [$project, $billing]))->assertSessionHasNoErrors();
+        $this->put(route('projects.billings.update', [$project, $billing]), ['billing_date' => '2026-07-06', 'lines' => [['boq_item_id' => $a1->id, 'current_quantity' => 5]]])->assertSessionHasErrors('billing');
+        $this->assertEqualsWithDelta(25.0, (float) $billing->items()->first()->current_quantity, 0.0001);
+    }
+
     public function test_project_pages_render(): void
     {
         $project = $this->project();

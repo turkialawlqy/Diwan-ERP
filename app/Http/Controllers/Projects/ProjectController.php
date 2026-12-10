@@ -143,7 +143,9 @@ class ProjectController extends Controller
                 'comparison' => app(ProjectBudgets::class)->comparison($project),
                 'revisions' => ProjectBudget::where('project_id', $project->id)->with(['lines:id,project_budget_id,category,amount,notes', 'author:id,name'])->orderByDesc('revision')->get(),
             ] : null, 'tabs'),
-            'billings' => $sees('billings') ? ProgressBilling::where('project_id', $project->id)->with('invoice:id,invoice_number,zatca_status,payment_status')->orderBy('sequence')->get() : [],
+            // A draft carries its lines and deductions: it is edited in the billing dialog.
+            'billings' => $sees('billings') ? ProgressBilling::where('project_id', $project->id)->with('invoice:id,invoice_number,zatca_status,payment_status')->orderBy('sequence')->get()
+                ->each(fn ($b) => $b->status === 'draft' ? $b->load(['items:id,progress_billing_id,boq_item_id,current_quantity', 'deductionLines']) : null) : [],
             'variations' => ProjectVariation::where('project_id', $project->id)->with('items.boqItem:id,code')->orderBy('id')->get(),
             'claims' => ProjectClaim::where('project_id', $project->id)->with('variation:id,number,status')->orderBy('id')->get(),
             // The tabs behind the overview arrive in a second request, so the page opens on the figures at once.

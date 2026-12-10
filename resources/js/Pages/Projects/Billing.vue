@@ -24,6 +24,7 @@ const remove = () => { if (confirm(t('prj_projects_billing.delete_the_draft_cert
                 <StatusBadge :status="billing.status" />
                 <template v-if="billing.status === 'draft'">
                     <button v-if="$can('projects.billings.approve')" @click="approve" class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">{{ $t('prj_projects_billing.approve_and_issue_the_invoice') }}</button>
+                    <Link v-if="$can('projects.billings.create')" :href="route('projects.show', project.id) + '?edit_billing=' + billing.id" class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold" data-edit-billing>{{ $t('ui.edit') }}</Link>
                     <button v-if="$can('projects.billings.delete')" @click="remove" class="px-3 py-2 rounded-xl border border-rose-200 text-rose-600 text-xs font-bold">{{ $t('prj_projects_billing.delete') }}</button>
                 </template>
                 <CancelDocument v-if="billing.status === 'approved' && $can('projects.billings.approve')" :url="route('projects.billings.cancel', [project.id, billing.id])" :label="billing.number" data-cancel-billing />

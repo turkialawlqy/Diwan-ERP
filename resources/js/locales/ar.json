@@ -1711,6 +1711,7 @@
         "total": "الإجمالي"
     },
     "projshow": {
+        "edit_draft_billing": "تعديل مسودة المستخلص {n}",
         "kind": "نوع المشروع",
         "kind_contract": "عقد مع عميل",
         "kind_internal": "مشروع داخلي",

@@ -653,6 +653,7 @@ Route::middleware(['auth', 'verified', 'two_factor', 'tenant', 'plan', 'country.
         Route::post('/{project}/daily-reports', [PR\ProjectController::class, 'storeDailyReport'])->name('daily-reports.store');
         Route::post('/{project}/billings', [PR\ProjectBillingController::class, 'store'])->name('billings.store');
         Route::get('/{project}/billings/{billing}', [PR\ProjectBillingController::class, 'show'])->name('billings.show');
+        Route::put('/{project}/billings/{billing}', [PR\ProjectBillingController::class, 'update'])->name('billings.update');
         Route::post('/{project}/billings/{billing}/approve', [PR\ProjectBillingController::class, 'approve'])->name('billings.approve');
         Route::post('/{project}/billings/{billing}/cancel', [PR\ProjectCancellationController::class, 'billing'])->name('billings.cancel');
         Route::delete('/{project}/billings/{billing}', [PR\ProjectBillingController::class, 'destroy'])->name('billings.destroy');

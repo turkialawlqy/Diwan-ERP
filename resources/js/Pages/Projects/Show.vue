@@ -3,7 +3,7 @@ import DatePicker from '@/Components/UI/DatePicker.vue';
 import SelectCreate from '@/Components/UI/SelectCreate.vue';
 import PartyPicker from '@/Components/Documents/PartyPicker.vue';
 import { taxRate } from '@/utils/tax';
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 const { t } = useI18n();
@@ -121,9 +121,27 @@ const billingForm = useForm({ billing_date: today(), period_from: '', period_to:
 // Materials on site are carried from the last approved billing until they are built into the work.
 const materialsBefore = computed(() => Number([...props.billings].filter((b) => b.status === 'approved').sort((a, b) => b.sequence - a.sequence)[0]?.materials_on_site || 0));
 const overrun = computed(() => 1 + Number(props.project.overrun_percent || 0) / 100);
-const openBilling = () => { billingForm.lines = billable.value.map((b) => ({ boq_item_id: b.id, code: b.code, description: b.description, contract: Number(b.quantity), billed: Number(b.billed_quantity), price: Number(b.unit_price), current_quantity: 0 })); billingForm.materials_on_site = materialsBefore.value; billingForm.is_final = false; billingForm.deductions = []; dialog.value = 'billing'; };
+const editingBilling = ref(null);
+const openBilling = () => { editingBilling.value = null; billingForm.reset(); billingForm.clearErrors(); billingForm.lines = billable.value.map((b) => ({ boq_item_id: b.id, code: b.code, description: b.description, contract: Number(b.quantity), billed: Number(b.billed_quantity), price: Number(b.unit_price), current_quantity: 0 })); billingForm.materials_on_site = materialsBefore.value; billingForm.is_final = false; billingForm.deductions = []; dialog.value = 'billing'; };
 const billingValue = computed(() => billingForm.lines.reduce((s, l) => s + Number(l.current_quantity || 0) * l.price, 0) + Number(billingForm.materials_on_site || 0) - materialsBefore.value);
-const saveBilling = () => billingForm.transform((d) => ({ ...d, deductions: d.deductions.filter((x) => Number(x.amount) > 0), lines: d.lines.filter((l) => Number(l.current_quantity) > 0).map(({ boq_item_id, current_quantity }) => ({ boq_item_id, current_quantity })) })).post(route('projects.billings.store', props.project.id));
+// A draft opens in the same dialog with its own quantities, deductions and dates, and is saved under its number.
+const editBilling = (b) => {
+    openBilling();
+    editingBilling.value = b;
+    const drafted = Object.fromEntries((b.items || []).map((i) => [i.boq_item_id, Number(i.current_quantity)]));
+    billingForm.lines.forEach((l) => { l.current_quantity = drafted[l.boq_item_id] || 0; });
+    Object.assign(billingForm, { billing_date: String(b.billing_date || '').slice(0, 10), period_from: String(b.period_from || '').slice(0, 10), period_to: String(b.period_to || '').slice(0, 10), notes: b.notes || '',
+        exchange_rate: b.exchange_rate || '', materials_on_site: Number(b.materials_on_site || 0), is_final: !!b.is_final,
+        deductions: (b.deduction_lines || []).map((d) => ({ kind: d.kind, description: d.description, amount: Number(d.amount) })) });
+};
+onMounted(() => {
+    const draft = props.billings.find((b) => b.status === 'draft' && String(b.id) === new URLSearchParams(window.location.search).get('edit_billing'));
+    if (draft) editBilling(draft);
+});
+const saveBilling = () => {
+    const sending = billingForm.transform((d) => ({ ...d, deductions: d.deductions.filter((x) => Number(x.amount) > 0), lines: d.lines.filter((l) => Number(l.current_quantity) > 0).map(({ boq_item_id, current_quantity }) => ({ boq_item_id, current_quantity })) }));
+    return editingBilling.value ? sending.put(route('projects.billings.update', [props.project.id, editingBilling.value.id])) : sending.post(route('projects.billings.store', props.project.id));
+};
 
 // Advance / retention
 const advanceForm = useForm({ date: today(), amount: 0, payment_method: 'bank_transfer', bank_account_id: '', exchange_rate: '' });
@@ -317,7 +335,7 @@ const dailyForm = useForm({ date: today(), weather: '', manpower: 0, equipment: 
                 <thead class="bg-slate-50 text-slate-500"><tr><th class="text-start px-3 py-2">{{ $t('projshow.billing') }}</th><th class="px-3 py-2">{{ $t('projshow.date') }}</th><th class="px-3 py-2 text-end">{{ $t('projshow.period_works') }}</th><th class="px-3 py-2 text-end">{{ $t('projshow.advance_recovery') }}</th><th class="px-3 py-2 text-end">{{ $t('projshow.retention') }}</th><th class="px-3 py-2 text-end">{{ $t('projshow.tax') }}</th><th class="px-3 py-2 text-end">{{ $t('projshow.net_payable') }}</th><th class="px-3 py-2">{{ $t('projshow.status') }}</th><th class="px-3 py-2">{{ $t('projshow.invoice') }}</th></tr></thead>
                 <tbody>
                     <tr v-for="b in billings" :key="b.id" class="border-t border-slate-100">
-                        <td class="px-3 py-2"><Link :href="route('projects.billings.show', [project.id, b.id])" class="text-indigo-600 font-mono font-bold">{{ b.number }}</Link></td>
+                        <td class="px-3 py-2"><Link :href="route('projects.billings.show', [project.id, b.id])" class="text-indigo-600 font-mono font-bold">{{ b.number }}</Link><button v-if="b.status === 'draft' && $can('projects.billings.create')" type="button" @click="editBilling(b)" class="ms-2 text-indigo-600 font-bold" data-edit-billing>{{ $t('ui.edit') }}</button></td>
                         <td class="px-3 py-2 text-center font-mono">{{ date(b.billing_date) }}</td>
                         <td class="px-3 py-2 text-end font-mono">{{ money(b.current_value) }}</td>
                         <td class="px-3 py-2 text-end font-mono">{{ money(b.advance_recovery) }}</td>
@@ -652,7 +670,7 @@ const dailyForm = useForm({ date: today(), weather: '', manpower: 0, equipment: 
         </div>
 
         <!-- Dialogs -->
-        <Dialog :show="dialog === 'billing'" :title="$t('projshow.new_progress_billing')" size="xl" @close="close">
+        <Dialog :show="dialog === 'billing'" :title="editingBilling ? $t('projshow.edit_draft_billing', { n: editingBilling.number }) : $t('projshow.new_progress_billing')" size="xl" @close="close">
             <div class="grid grid-cols-3 gap-3 mb-3">
                 <Field :label="$t('projshow.billing_date')"><DatePicker v-model="billingForm.billing_date" class="w-full rounded-xl border-slate-200 text-xs" /></Field>
                 <Field :label="$t('projshow.period_from')"><DatePicker v-model="billingForm.period_from" class="w-full rounded-xl border-slate-200 text-xs" /></Field>

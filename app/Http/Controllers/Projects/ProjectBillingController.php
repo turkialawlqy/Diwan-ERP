@@ -16,7 +16,25 @@ class ProjectBillingController extends Controller
 
     public function store(Request $request, Project $project)
     {
-        $validated = $request->validate([
+        $validated = $this->validated($request);
+        $billing = $this->projects->draftBilling($project, $validated, $validated['lines'] ?? []);
+
+        return redirect()->route('projects.billings.show', [$project->id, $billing->id])->with('success', "تم إعداد المستخلص {$billing->number} كمسودة");
+    }
+
+    /** A draft is written again with new quantities, deductions and dates; it keeps its number. */
+    public function update(Request $request, Project $project, ProgressBilling $billing)
+    {
+        abort_unless((int) $billing->project_id === (int) $project->id, 404);
+        $validated = $this->validated($request);
+        $this->projects->draftBilling($project, $validated, $validated['lines'] ?? [], $billing);
+
+        return redirect()->route('projects.billings.show', [$project->id, $billing->id])->with('success', 'تم تعديل مسودة المستخلص');
+    }
+
+    protected function validated(Request $request): array
+    {
+        return $request->validate([
             'billing_date' => 'required|date',
             'exchange_rate' => 'nullable|numeric|gt:0|max:100000',
             'period_from' => 'nullable|date',
@@ -32,10 +50,6 @@ class ProjectBillingController extends Controller
             'lines.*.boq_item_id' => 'required|integer',
             'lines.*.current_quantity' => 'required|numeric|min:0',
         ]);
-
-        $billing = $this->projects->draftBilling($project, $validated, $validated['lines'] ?? []);
-
-        return redirect()->route('projects.billings.show', [$project->id, $billing->id])->with('success', "تم إعداد المستخلص {$billing->number} كمسودة");
     }
 
     public function show(Project $project, ProgressBilling $billing)
